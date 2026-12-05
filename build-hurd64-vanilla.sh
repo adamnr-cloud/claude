@@ -43,7 +43,7 @@ mountpoint -q "${HURD_MOUNT}"   || die "${HURD_MOUNT} is not mounted."
   || die "${HURD_MOUNT} is not ${HURD_DEVICE}"
 [ -f "${HURD_CONFIG}" ]         || die "Missing ${HURD_CONFIG}"
 [ -f "${SYS_CONFIG}" ]          || die "Missing ${SYS_CONFIG}"
-! grep -q 'hurd-fb\|with-fb-console' "${HURD_CONFIG}" \
+! grep -v '^[[:space:]]*;' "${HURD_CONFIG}" | grep -q 'hurd-fb\|with-fb-console' \
   || die "${HURD_CONFIG} still references hurd-fb; it is not a stock config."
 
 # sudo guix runs the user's guix on Guix System; call it by path to be sure

@@ -1,6 +1,6 @@
 ;; hurd-config-vanilla.scm — same system as hurd-config.scm, but with the
-;; hurd-fb module and operating-system-with-fb-console removed, so gnumach
-;; and the Hurd come unmodified from upstream Guix.
+;; framebuffer-console module and its wrapper removed, so gnumach and the
+;; Hurd come unmodified from upstream Guix.
 
 (use-modules (gnu) (gnu system hurd)
              (gnu bootloader)
