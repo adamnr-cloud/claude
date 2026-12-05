@@ -48,13 +48,14 @@ mountpoint -q "${HURD_MOUNT}"   || die "${HURD_MOUNT} is not mounted."
 
 # sudo guix runs the user's guix on Guix System; call it by path to be sure
 # we use the freshly pulled one.
-USER_HOME=$(getent passwd "${SUDO_USER}" | cut -d: -f6)
+USER_HOME=$(awk -F: -v u="${SUDO_USER}" '$1 == u { print $6 }' /etc/passwd)
+[ -n "${USER_HOME}" ] || die "Cannot find home directory of ${SUDO_USER} in /etc/passwd."
 GUIX="${USER_HOME}/.config/guix/current/bin/guix"
 
 # Step 1 — get the latest Guix
 if [ "${DO_PULL}" -eq 1 ]; then
   echo "==> guix pull as ${SUDO_USER}..."
-  runuser -u "${SUDO_USER}" -- bash -lc 'guix pull'
+  sudo -u "${SUDO_USER}" -i guix pull
 fi
 [ -x "${GUIX}" ] || die "No pulled guix at ${GUIX}; run guix pull as ${SUDO_USER}."
 echo "==> Using:"; "${GUIX}" describe
