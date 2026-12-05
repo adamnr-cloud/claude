@@ -1,4 +1,4 @@
-;; hurd-config-vanilla.scm — same system as hurd-config.scm, but with the
+;; hurd-config-vanilla2.scm — same system as hurd-config.scm, but with the
 ;; framebuffer-console module and its wrapper removed, so gnumach and the
 ;; Hurd come unmodified from upstream Guix.
 

@@ -1,18 +1,18 @@
 #!/bin/bash
-# build-hurd64-vanilla.sh — install stock, unmodified 64-bit (x86_64-gnu)
+# build-hurd64-vanilla2.sh — install stock, unmodified 64-bit (x86_64-gnu)
 # GNU/Hurd from the latest Guix to /hurd, then reconfigure the Guix Linux
 # system so GRUB picks up the new menu entry.
 #
-# Usage: sudo bash /home/adam/guix-backup/build-hurd64-vanilla.sh [--no-pull]
+# Usage: sudo bash /home/adam/guix-backup/build-hurd64-vanilla2.sh [--no-pull]
 #
-# Uses hurd-config-vanilla.scm: your hurd-config.scm without the hurd-fb
+# Uses hurd-config-vanilla2.scm: your hurd-config.scm without the hurd-fb
 # module / operating-system-with-fb-console, so gnumach and the Hurd are
 # upstream Guix's.  No -L, no patched packages.
 #
 # What it does:
 #   1. guix pull (as the invoking user) for the latest Guix, unless --no-pull.
 #   2. Back up configs to ~/guix-backup/backups/
-#   3. guix system init --target=x86_64-pc-gnu hurd-config-vanilla.scm /hurd
+#   3. guix system init --target=x86_64-pc-gnu hurd-config-vanilla2.scm /hurd
 #   4. Copy the generated grub.cfg to /hurd/boot/grub/grub.cfg
 #      (--no-bootloader skips writing it, and sys-config2.scm reads it).
 #   5. guix system reconfigure sys-config2.scm
@@ -23,7 +23,7 @@
 
 set -euo pipefail
 
-HURD_CONFIG="/home/adam/guix-backup/hurd-config-vanilla.scm"
+HURD_CONFIG="/home/adam/guix-backup/hurd-config-vanilla2.scm"
 SYS_CONFIG="/home/adam/guix-backup/sys-config2.scm"
 HURD_MOUNT="/hurd"
 HURD_DEVICE="/dev/sda4"
@@ -62,7 +62,7 @@ echo "==> Using:"; "${GUIX}" describe
 # Step 2 — back up both configs
 STAMP=$(date +%Y%m%d-%H%M%S)
 mkdir -p "${BACKUP_DIR}"
-cp "${HURD_CONFIG}" "${BACKUP_DIR}/hurd-config-vanilla.${STAMP}.scm"
+cp "${HURD_CONFIG}" "${BACKUP_DIR}/hurd-config-vanilla2.${STAMP}.scm"
 cp "${SYS_CONFIG}"  "${BACKUP_DIR}/sys-config.${STAMP}.scm"
 echo "==> Configs backed up to ${BACKUP_DIR}/"
 
