@@ -15,12 +15,14 @@
   #:use-module (gnu packages hurd)
   #:use-module (gnu services)
   #:use-module (gnu services hurd)
+  #:use-module (gnu services shepherd)
   #:use-module (gnu system)
   #:export (gnumach/fb
             gnumach/fb-upstream
             rumpkernel/debian-9
             hurd/fb
             hurd-fb-services
+            mach-console-getty-service-type
             operating-system-with-fb-console))
 
 (define gnumach/fb
@@ -124,7 +126,31 @@
           (local-file
            "../patches/hurd/0001-console-client-Fix-the-framebuffer-driver-on-real-ha.patch")
           (local-file
-           "../patches/hurd/0002-console-Report-width-with-the-width-not-the-number-o.patch"))))))))
+           "../patches/hurd/0002-console-Report-width-with-the-width-not-the-number-o.patch")
+          (local-file
+           "../patches/hurd/0003-console-client-Say-why-the-framebuffer-driver-failed.patch"))))))))
+
+(define mach-console-getty-service-type
+  ;; Guix's own gettys all wait for the Hurd console client, so when that
+  ;; fails to start there is no way to log in.  This one runs on the kernel's
+  ;; console, /dev/console, and doesn't depend on the client.
+  (service-type
+   (name 'mach-console-getty)
+   (extensions
+    (list (service-extension
+           shepherd-root-service-type
+           (lambda (hurd)
+             (list (shepherd-service
+                    (documentation "Run getty on the GNU Mach console.")
+                    (provision '(term-console))
+                    (requirement '(user-processes))
+                    (start #~(make-forkexec-constructor
+                              (list (string-append #$hurd "/libexec/getty")
+                                    "38400" "console")))
+                    (stop #~(make-kill-destructor))))))))
+   (default-value hurd/fb)
+   (description "Provide a login on the GNU Mach console, for when the Hurd
+console client doesn't work.")))
 
 (define (hurd-fb-services services)
   "Return SERVICES with the Hurd console, getty and login services using

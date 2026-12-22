@@ -1,0 +1,120 @@
+From 8a3f3ffbc7a91734145c16a0914576f58ac3967a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 22:30:39 +0000
+Subject: [PATCH] console-client: Say why the framebuffer driver failed to
+ start
+
+Any problem with the font, including failing to open it, was reported as
+"Function not implemented".  Print the step that failed, and return the
+actual error.
+---
+ console-client/fb.c | 69 ++++++++++++++++++++++++++++++---------------
+ 1 file changed, 46 insertions(+), 23 deletions(-)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index 3ac5226..40031ab 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -298,14 +298,22 @@ fb_init(void)
+ 
+   fd = open ("/dev/mem", O_RDWR);
+   if (fd < 0)
+-    return errno;
++    {
++      err = errno;
++      error (0, err, "Cannot open /dev/mem");
++      return err;
++    }
+ 
+   vga_videomem = mmap (0, fb_pitch * fb_height, PROT_READ | PROT_WRITE,
+ 		       MAP_SHARED, fd, fb_ptr);
+   err = errno;
+   close (fd);
+   if (vga_videomem == MAP_FAILED)
+-    return err;
++    {
++      error (0, err, "Cannot map the %dx%d framebuffer at 0x%llx",
++	     fb_width, fb_height, (unsigned long long) fb_ptr);
++      return err;
++    }
+ 
+   /* Clear screen */
+   vga_memset (vga_videomem, 0, fb_pitch * fb_height);
+@@ -318,38 +326,53 @@ fb_fini(void)
+   munmap (vga_videomem, fb_pitch * fb_height);
+ }
+ 
++/* Load the BDF font in FILE into FONT.  The caller can only report an error
++   code, so say here which step failed.  */
++static error_t
++fb_load_font (const char *file, bdf_font_t *font)
++{
++  error_t err = 0;
++  bdf_error_t bdferr;
++  int line = 0;
++  FILE *font_file;
++
++  *font = NULL;
++  font_file = fopen (file, "r");
++  if (!font_file)
++    {
++      err = errno;
++      error (0, err, "Cannot open font %s", file);
++      return err;
++    }
++
++  errno = 0;
++  bdferr = bdf_read (font_file, font, &line);
++  if (bdferr)
++    {
++      err = errno ?: EINVAL;
++      *font = NULL;
++      error (0, errno, "Cannot read font %s: line %d: BDF error %d%s",
++	     file, line, bdferr, ferror (font_file) ? " (read error)" : "");
++    }
++  else
++    bdf_sort_glyphs (*font);
++
++  fclose (font_file);
++  return err;
++}
++
+ /* Start the driver.  */
+ static error_t
+ fb_display_start (void *handle)
+ {
+   error_t err;
+   struct fb_display *disp = handle;
+-  FILE *font_file;
+ 
+   err = fb_init ();
+   if (err)
+     return err;
+ 
+-#define LOAD_FONT(x,y,z)						\
+-  do {									\
+-  font_file = fopen (fb_display_##x ?: DEFAULT_VGA_##y, "r");		\
+-  if (font_file)							\
+-    {									\
+-      bdf_error_t bdferr = bdf_read (font_file, &z, NULL);		\
+-      if (bdferr)							\
+-        {								\
+-          z = NULL;							\
+-	  err = ENOSYS;							\
+-	}								\
+-      else								\
+-	bdf_sort_glyphs (z);						\
+-      fclose (font_file);						\
+-    }									\
+-  else									\
+-    err = ENOSYS;							\
+-  } while (0)
+-
+-  LOAD_FONT (font, FONT, disp->font);
++  err = fb_load_font (fb_display_font ?: DEFAULT_VGA_FONT, &disp->font);
+   if (err)
+     {
+       fb_fini ();
+-- 
+2.43.0
+

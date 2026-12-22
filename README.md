@@ -70,6 +70,9 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    console.
 2. **console: Report `--width` with the width.** One-character fix in
    `fsysopts` output.
+3. **console-client: Say why the framebuffer driver failed to start.** Every
+   font problem used to be reported as "Function not implemented"; now the
+   failing step and the real error are printed.
 
 ## Using it on Guix
 
@@ -102,6 +105,12 @@ entries, so existing Guix ones need no change. It leaves out Guix's own two
 gnumach patches: the `ACC_CALL_GATE` fix is already upstream, and the other
 only adds a version suffix. The rest of the system still uses the older gnumach
 headers, and that combination has not been booted. Keep the old menu entry.
+
+If the Hurd console client doesn't start, Guix's login prompts are no use,
+because they are shown through it. `mach-console-getty-service-type` adds a login on
+the kernel's own console, which doesn't need the client;
+`examples/hurd-config-debug.scm` uses it, without `eth0` or SSH. It evaluates,
+but hasn't been booted yet.
 
 Rebuild the Hurd system the way you normally do, adding `-L` for this
 repository, e.g.
