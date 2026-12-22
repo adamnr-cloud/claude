@@ -1,0 +1,48 @@
+From e96e1f54fd099309bc64c239145e0a3e05343d1d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:42:21 +0000
+Subject: [PATCH 2/3] multiboot2: Pass on the RGB field layout of the
+ framebuffer
+
+The multiboot1 information rebuilt from multiboot2 data describes the
+framebuffer but leaves the RGB field positions and mask sizes zero.  The
+kernel console only draws white on black and does not need them, but
+user-land reads them through the mbinfo device to build pixel values.
+---
+ i386/i386at/model_dep.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/i386/i386at/model_dep.c b/i386/i386at/model_dep.c
+index 915c593..992099f 100644
+--- a/i386/i386at/model_dep.c
++++ b/i386/i386at/model_dep.c
+@@ -661,6 +661,26 @@ finalise_mb2_boot_info(const struct multiboot2_raw_info *mb2_info)
+ 	    /* framebuffer_type values are the same in mb1 and mb2. */
+ 	    boot_info.fb_info.framebuffer_type = fb_tag->common.framebuffer_type;
+ 
++	    /* User-land drivers read the pixel format through "mbinfo". */
++	    if (fb_tag->common.framebuffer_type == MULTIBOOT_FRAMEBUFFER_TYPE_RGB
++		&& tag->size >= (offsetof (struct multiboot2_tag_framebuffer,
++					   framebuffer_blue_mask_size)
++				 + sizeof (fb_tag->framebuffer_blue_mask_size)))
++	      {
++		boot_info.fb_info.framebuffer_red_field_position
++		  = fb_tag->framebuffer_red_field_position;
++		boot_info.fb_info.framebuffer_red_mask_size
++		  = fb_tag->framebuffer_red_mask_size;
++		boot_info.fb_info.framebuffer_green_field_position
++		  = fb_tag->framebuffer_green_field_position;
++		boot_info.fb_info.framebuffer_green_mask_size
++		  = fb_tag->framebuffer_green_mask_size;
++		boot_info.fb_info.framebuffer_blue_field_position
++		  = fb_tag->framebuffer_blue_field_position;
++		boot_info.fb_info.framebuffer_blue_mask_size
++		  = fb_tag->framebuffer_blue_mask_size;
++	      }
++
+ 	    boot_info.flags |= MULTIBOOT_FRAMEBUFFER;
+ 	  }
+ 	  break;
+-- 
+2.43.0
+

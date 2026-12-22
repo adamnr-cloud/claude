@@ -1,4 +1,4 @@
-From 4a9711581984a3b1d250829f1d37bfa514a8c08e Mon Sep 17 00:00:00 2001
+From a007ad31ee0652693f69446323a455cc18de9781 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Sep 2026 16:35:09 +0000
 Subject: [PATCH 1/2] console-client: Fix the framebuffer driver on real
@@ -16,17 +16,19 @@ came out sheared, with red and blue swapped.
 - Read the colour information at the offset GRUB actually uses: its
   multiboot_info aligns that union to 4 bytes (offset 112, not 110).
   Only read up to the colour information, which older kernels provide.
+- Fall back to the usual field layout when the kernel reports none, as
+  gnumach does when booted through multiboot2.
 - Require the framebuffer flag and RGB type before switching to fb.
 - Clamp the text area to the size the cell bookkeeping is allocated for,
   and index that bookkeeping by row and column.
 - Free the device_read buffer when it was returned out of line.
 ---
- console-client/fb.c | 166 ++++++++++++++++++++++++++++----------------
+ console-client/fb.c | 187 ++++++++++++++++++++++++++++++--------------
  console-client/fb.h |   6 ++
- 2 files changed, 112 insertions(+), 60 deletions(-)
+ 2 files changed, 133 insertions(+), 60 deletions(-)
 
 diff --git a/console-client/fb.c b/console-client/fb.c
-index f4b76aec..63e7ace2 100644
+index f4b76ae..3ac5226 100644
 --- a/console-client/fb.c
 +++ b/console-client/fb.c
 @@ -25,6 +25,7 @@
@@ -74,7 +76,7 @@ index f4b76aec..63e7ace2 100644
    uint32_t bytes_read = 0;
  
    ret = get_privileged_ports (NULL, &master_device);
-@@ -129,15 +139,36 @@ fb_get_multiboot_params (void)
+@@ -129,15 +139,57 @@ fb_get_multiboot_params (void)
    if (bytes_read != bytes)
      goto fail;
  
@@ -111,10 +113,31 @@ index f4b76aec..63e7ace2 100644
 +  fb_green_size = mbi.fb_info.framebuffer_green_mask_size;
 +  fb_blue_pos = mbi.fb_info.framebuffer_blue_field_position;
 +  fb_blue_size = mbi.fb_info.framebuffer_blue_mask_size;
++  if (fb_red_size == 0 && fb_green_size == 0 && fb_blue_size == 0)
++    {
++      /* A kernel booted through multiboot2 may not pass the field layout
++	 on.  Assume the usual one rather than drawing everything black.  */
++      if (fb_bpp == 16)
++	{
++	  fb_red_pos = 11;
++	  fb_red_size = 5;
++	  fb_green_pos = 5;
++	  fb_green_size = 6;
++	  fb_blue_pos = 0;
++	  fb_blue_size = 5;
++	}
++      else
++	{
++	  fb_red_pos = 16;
++	  fb_green_pos = 8;
++	  fb_blue_pos = 0;
++	  fb_red_size = fb_green_size = fb_blue_size = 8;
++	}
++    }
    fb_wc = FONT_PIXELS_W;
    fb_hc = FONT_PIXELS_H;
    return ret;
-@@ -162,33 +193,47 @@ always_find_glyph(bdf_font_t f, int ch)
+@@ -162,33 +214,47 @@ always_find_glyph(bdf_font_t f, int ch)
    return g;
  }
  
@@ -180,7 +203,7 @@ index f4b76aec..63e7ace2 100644
  {
    int w, h;
  
-@@ -198,20 +243,32 @@ blit_glyph_xor(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg, int wi
+@@ -198,20 +264,32 @@ blit_glyph_xor(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg, int wi
      bg = current_bg;
    if (fg == -1)
      fg = current_fg;
@@ -217,7 +240,7 @@ index f4b76aec..63e7ace2 100644
  static error_t
  fb_init(void)
  {
-@@ -222,7 +279,7 @@ fb_init(void)
+@@ -222,7 +300,7 @@ fb_init(void)
    if (fd < 0)
      return errno;
  
@@ -226,7 +249,7 @@ index f4b76aec..63e7ace2 100644
  		       MAP_SHARED, fd, fb_ptr);
    err = errno;
    close (fd);
-@@ -230,14 +287,14 @@ fb_init(void)
+@@ -230,14 +308,14 @@ fb_init(void)
      return err;
  
    /* Clear screen */
@@ -243,7 +266,7 @@ index f4b76aec..63e7ace2 100644
  }
  
  /* Start the driver.  */
-@@ -334,7 +391,7 @@ hide_mousecursor (struct fb_display *disp)
+@@ -334,7 +412,7 @@ hide_mousecursor (struct fb_display *disp)
      return;
  
    /* First remove the old cursor.  */
@@ -252,7 +275,7 @@ index f4b76aec..63e7ace2 100644
    disp->mousecursor.visible = 0;
  }
  
-@@ -348,7 +405,7 @@ draw_mousecursor (struct fb_display *disp)
+@@ -348,7 +426,7 @@ draw_mousecursor (struct fb_display *disp)
      return;
  
    /* Draw the new cursor.  */
@@ -261,7 +284,7 @@ index f4b76aec..63e7ace2 100644
  
    disp->mousecursor.visible = 1;
  }
-@@ -364,7 +421,7 @@ hide_cursor(struct fb_display *disp)
+@@ -364,7 +442,7 @@ hide_cursor(struct fb_display *disp)
  
    /* Remove old cursor */
    curpos = fb_pos(cursor_pos_x, cursor_pos_y);
@@ -270,7 +293,7 @@ index f4b76aec..63e7ace2 100644
    cursor_hidden = 1;
  }
  
-@@ -378,7 +435,7 @@ draw_cursor(struct fb_display *disp)
+@@ -378,7 +456,7 @@ draw_cursor(struct fb_display *disp)
  
    /* Add new cursor */
    curpos = fb_pos(cursor_pos_x, cursor_pos_y);
@@ -279,7 +302,7 @@ index f4b76aec..63e7ace2 100644
    cursor_hidden = 0;
  }
  
-@@ -437,14 +494,14 @@ static error_t
+@@ -437,14 +515,14 @@ static error_t
  fb_display_scroll (void *handle, int delta)
  {
    struct fb_display *disp = handle;
@@ -298,7 +321,7 @@ index f4b76aec..63e7ace2 100644
  
    hide_mousecursor (disp);
    hide_cursor (disp);
-@@ -456,26 +513,17 @@ fb_display_scroll (void *handle, int delta)
+@@ -456,26 +534,17 @@ fb_display_scroll (void *handle, int delta)
  
    if (delta > 0)
      {
@@ -333,7 +356,7 @@ index f4b76aec..63e7ace2 100644
      }
  
    return 0;
-@@ -491,7 +539,7 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
+@@ -491,7 +560,7 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
  {
    struct fb_display *disp = handle;
    char *pos;
@@ -342,7 +365,7 @@ index f4b76aec..63e7ace2 100644
    char *mouse_cursor_pos;
  
    hide_mousecursor (disp);
-@@ -517,8 +565,6 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
+@@ -517,8 +586,6 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
        /* The virtual console is smaller than the physical screen.  */
        if (col >= current_width)
          {
@@ -351,7 +374,7 @@ index f4b76aec..63e7ace2 100644
            col = 0;
            row += 1;
          }
-@@ -537,13 +583,14 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
+@@ -537,13 +604,14 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
          return 0;
  
        pos = fb_pos(col, row);
@@ -367,7 +390,7 @@ index f4b76aec..63e7ace2 100644
  
        if (pos == mouse_cursor_pos)
          disp->mousecursor.visible = 0;
-@@ -552,7 +599,6 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
+@@ -552,7 +620,6 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
        refpos->chr = charval;
        refpos->fgcol = fg;
        refpos->bgcol = bg;
@@ -376,7 +399,7 @@ index f4b76aec..63e7ace2 100644
  
        /* Go to next character.  */
 diff --git a/console-client/fb.h b/console-client/fb.h
-index 123ef978..bc526654 100644
+index 123ef97..bc52665 100644
 --- a/console-client/fb.h
 +++ b/console-client/fb.h
 @@ -37,6 +37,9 @@ extern int fb_type;

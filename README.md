@@ -4,8 +4,9 @@
 last thing GRUB drew (for Guix: loading `exec.static`, the last multiboot
 module) and no console ever appears. The same system works in QEMU.
 
-This repository holds the missing pieces: five patches (three for gnumach, two
-for the Hurd) and a Guix module that builds them into a Hurd system.
+This repository holds the missing pieces: patches for gnumach (one set for the
+version Guix packages, a smaller one for upstream) and the Hurd, and a Guix
+module that builds them into a Hurd system.
 
 ## Why the screen stays blank
 
@@ -27,8 +28,8 @@ nobody displays. With these patches you'll see what actually happens.
 
 ## Patches
 
-`patches/gnumach` (against `v1.8+git20260224`, the version Guix packages;
-also applies to upstream master as of May 2026):
+`patches/gnumach` (against `v1.8+git20260224`, the version Guix packages; use
+`patches/gnumach-upstream` for current upstream):
 
 1. **multiboot: Fix offset of the framebuffer colour information.** Adds the
    two bytes of padding GRUB leaves before the colour-info union.
@@ -44,12 +45,29 @@ also applies to upstream master as of May 2026):
    stays the default. With `--enable-linear-fb`, GRUB still falls back to text
    when no framebuffer exists (e.g. a `txtmode` ROM).
 
+`patches/gnumach-upstream` (against master at `298e1a89`, 21 December 2026).
+Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
+8 December 2026), which replaces patch 2 above. What is still needed:
+
+1. **multiboot: Fix offset of the framebuffer colour information.** Same patch
+   as above.
+2. **multiboot2: Pass on the RGB field layout of the framebuffer.** gnumach
+   drops the pixel format when GRUB loads it with `multiboot2`, so the console
+   client cannot tell which bits are red, green and blue.
+3. **x86_64: Request video information through multiboot1 too.** Without it,
+   upstream's console only works when GRUB uses `multiboot2`, and the
+   `grub.cfg` Guix generates only uses `multiboot`. Same `--enable-linear-fb`
+   switch as above, for x86_64 only.
+
 `patches/hurd` (against `6290b4cf`, Guix's pin; also applies to master as of
-September 2026):
+21 December 2026):
 
 1. **console-client: Fix the framebuffer driver on real hardware.** Adds
    pitch, RGB field positions, 16/24/32 bpp, the correct offset, bounds
-   checks, and compatibility with older kernels' `/dev/mbinfo`.
+   checks, and compatibility with older kernels' `/dev/mbinfo`. Falls back to
+   the usual pixel format when the kernel reports none; without that, an
+   unpatched upstream gnumach booted with `multiboot2` gives an all-black
+   console.
 2. **console: Report `--width` with the width.** One-character fix in
    `fsysopts` output.
 
@@ -71,6 +89,20 @@ with `--enable-linear-fb`) and `hurd/fb`. It also points the console, getty
 and login services at `hurd/fb`, because the console client binary comes from
 the console service's own `hurd` field, not the OS `hurd` field.
 
+To boot upstream gnumach instead of the version Guix packages:
+
+```scheme
+(operating-system-with-fb-console
+  (operating-system ...)
+  #:gnumach gnumach/fb-upstream)
+```
+
+`gnumach/fb-upstream` works with both `multiboot` and `multiboot2` menu
+entries, so existing Guix ones need no change. It leaves out Guix's own two
+gnumach patches: the `ACC_CALL_GATE` fix is already upstream, and the other
+only adds a version suffix. The rest of the system still uses the older gnumach
+headers, and that combination has not been booted. Keep the old menu entry.
+
 Rebuild the Hurd system the way you normally do, adding `-L` for this
 repository, e.g.
 
@@ -89,7 +121,8 @@ rebuild, or refer to the Hurd system profile on the Hurd partition:
 
 After booting you should see kernel messages starting with
 `kd: framebuffer at 0x…, 1366x768x32, pitch 5504, rgb 16:8 8:8 0:8`, then
-the Hurd boot, then the console client's login on the same screen. If boot
+the Hurd boot, then the console client's login on the same screen.
+(`gnumach/fb-upstream` does not print the `kd: framebuffer` line.) If boot
 stops somewhere, the last lines on screen now say where. With `--enable-kdb`
 (Guix's default) a panic drops into `db>`, which also works on this screen.
 
@@ -119,7 +152,17 @@ Verified here:
   a simulated 1366x768 framebuffer with pitch 5504 and XRGB8888, reading
   `/dev/mbinfo` laid out as GRUB lays it out, from both old (118-byte) and new
   (120-byte) kernels (`docs/5-…`).
-- All patches stack cleanly on top of Guix's own gnumach and hurd patches.
+- All patches stack cleanly on top of Guix's own gnumach and hurd patches
+  (except `gnumach-upstream`, which replaces Guix's).
+- Upstream gnumach with `patches/gnumach-upstream` boots in QEMU with both
+  `multiboot` and `multiboot2`, without a text buffer (`--enable-linear-fb`,
+  `docs/6-…`) and on standard VGA (default build). gdb shows the right RGB
+  layout in the `mbinfo` data in every framebuffer case. It also compiles with
+  the MIG version Guix packages.
+- With no RGB layout from the kernel, the harness shows the previous console
+  client drawing black and the current one drawing the right colours.
+- The Guix module loads against Guix `a1e5f12` (22 December 2026), and
+  `examples/hurd-config-fb.scm` evaluates with either kernel.
 
 Not verified:
 
@@ -130,8 +173,7 @@ Not verified:
 - **GRUB's coreboot platform.** QEMU can't run coreboot here. The coreboot
   path (`cbfb` driver, `auto;text` mode string) was checked by reading GRUB
   2.12 sources; `bochs-display` stands in for the missing text buffer.
-- **The Guix module.** It was checked against current Guix sources and parsed
-  with Guile, but never evaluated by Guix itself.
+- **Building with Guix.** The packages were evaluated, not built.
 - **Speed.** The kernel console maps the framebuffer uncached. A full-screen
   scroll repaints about 2000 cells, which may be visibly slow on real hardware
   during boot. It only affects kernel messages, not the console client.

@@ -67,6 +67,13 @@ int main (void)
   fb_get_multiboot_params ();
   printf ("new kernel: type=%d %dx%dx%d pitch=%d r%d:%d g%d:%d b%d:%d\n", fb_type, fb_width, fb_height, fb_bpp, fb_pitch,
 	  fb_red_pos, fb_red_size, fb_green_pos, fb_green_size, fb_blue_pos, fb_blue_size);
+  /* A kernel booted through multiboot2 that leaves the colour layout out.  */
+  memset (grub_mbi + 112, 0, 6);
+  fb_get_multiboot_params ();
+  printf ("no layout: r%d:%d g%d:%d b%d:%d\n", fb_red_pos, fb_red_size,
+	  fb_green_pos, fb_green_size, fb_blue_pos, fb_blue_size);
+  if (fb_pixel (0x123456) != 0x123456)
+    { printf ("no layout: wrong pixel %x\n", fb_pixel (0x123456)); return 1; }
   vga_videomem = calloc (1, fb_pitch * fb_height);
   struct fb_display *disp = calloc (1, sizeof *disp);
   disp->width = fb_width; disp->height = fb_height;

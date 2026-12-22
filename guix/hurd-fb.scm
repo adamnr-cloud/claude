@@ -17,6 +17,7 @@
   #:use-module (gnu services hurd)
   #:use-module (gnu system)
   #:export (gnumach/fb
+            gnumach/fb-upstream
             rumpkernel/debian-9
             hurd/fb
             hurd-fb-services
@@ -44,6 +45,40 @@
        ;; coreboot with a framebuffer there is no EGA text buffer.
        ((#:configure-flags flags ''())
         `(cons "--enable-linear-fb" ,flags))))))
+
+;; Upstream gnumach draws its console on a framebuffer by itself since
+;; December 2026, so it needs fewer patches: the ones here give the console
+;; client the pixel format, and make the framebuffer work with GRUB's
+;; "multiboot" command, the only one Guix's grub.cfg uses, as well as with
+;; "multiboot2".
+(define gnumach/fb-upstream
+  (let ((commit "298e1a89055548b93a04bea70624e6a8329d76de")
+        (revision "0"))
+    (package
+      (inherit gnumach)
+      (version (git-version "1.8+git20261221" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://git.savannah.gnu.org/git/hurd/gnumach.git")
+               (commit commit)))
+         (sha256
+          (base32 "0rv6qay0rbyrps3n0l1jvrg4qkwszwfizz2918azd2rb1nwwgka8"))
+         (file-name (git-file-name "gnumach" version))
+         ;; Guix's own patches are left out; see the README.
+         (patches
+          (list
+           (local-file
+            "../patches/gnumach-upstream/0001-multiboot-Fix-offset-of-the-framebuffer-colour-infor.patch")
+           (local-file
+            "../patches/gnumach-upstream/0002-multiboot2-Pass-on-the-RGB-field-layout-of-the-frame.patch")
+           (local-file
+            "../patches/gnumach-upstream/0003-x86_64-Request-video-information-through-multiboot1-.patch")))))
+      (arguments
+       (substitute-keyword-arguments (package-arguments gnumach)
+         ((#:configure-flags flags ''())
+          `(cons "--enable-linear-fb" ,flags)))))))
 
 (define rumpkernel/debian-9
   ;; Debian's rumpkernel packaging at 0~20250111-9, which adds Michael
@@ -108,11 +143,12 @@ hurd/fb, so that the console client is the patched one."
                 (inherit config)
                 (hurd hurd/fb)))))
 
-(define (operating-system-with-fb-console os)
-  "Return OS, a Hurd operating-system, booting gnumach/fb with the
-servers and console client from hurd/fb."
+(define* (operating-system-with-fb-console os #:key (gnumach gnumach/fb))
+  "Return OS, a Hurd operating-system, booting GNUMACH with the servers and
+console client from hurd/fb.  GNUMACH can be gnumach/fb or
+gnumach/fb-upstream."
   (operating-system
     (inherit os)
-    (kernel gnumach/fb)
+    (kernel gnumach)
     (hurd hurd/fb)
     (services (hurd-fb-services (operating-system-user-services os)))))
