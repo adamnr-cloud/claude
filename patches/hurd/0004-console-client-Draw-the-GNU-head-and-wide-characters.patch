@@ -1,0 +1,112 @@
+From 8eddaa3059845c32e1b6dd5013fec7cd128e3ea7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:22:17 +0000
+Subject: [PATCH] console-client: Draw the GNU head and wide characters on the
+ framebuffer
+
+Only the VGA text driver added the glyphs of the GNU head in the welcome
+message to its font, so the framebuffer driver showed the replacement
+character for them.  It also took every glyph to be one byte wide, which
+scrambled those of characters that take two cells.
+---
+ console-client/fb.c           | 19 ++++++++++++++++---
+ console-client/vga-dynafont.c |  6 +++---
+ console-client/vga-dynafont.h |  7 +++++++
+ 3 files changed, 26 insertions(+), 6 deletions(-)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index 40031ab..155f627 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -43,6 +43,7 @@
+ #include "vga-hw.h"
+ #include "vga-support.h"
+ #include "bdf.h"
++#include "vga-dynafont.h"
+ #include "unicode.h"
+ 
+ /* The font file.  */
+@@ -258,7 +259,11 @@ blit_glyph_common (bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg,
+ {
+   int w, h;
+ 
+-  struct bdf_glyph *gl = always_find_glyph(f, ch);
++  struct bdf_glyph *gl = always_find_glyph (f, ch & ~CONS_WCHAR_CONTINUED);
++  /* Bytes per row of the glyph, and which of them to draw: a character that
++     is two cells wide has its right half in the second one.  */
++  int stride = (gl->bbox.width + 7) / 8;
++  int ofs = stride >= 2 && (ch & CONS_WCHAR_CONTINUED);
+ 
+   if (bg == -1)
+     bg = current_bg;
+@@ -272,7 +277,9 @@ blit_glyph_common (bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg,
+       for (w = 0; w < fb_wc; w++)
+         {
+           char *pixel = mem + h * fb_pitch + w * fb_bpp/8;
+-          uint32_t colour = (gl->bitmap[h] & (1 << (7-w))) ? fg : bg;
++          uint32_t colour = (h < gl->bbox.height
++			     && (gl->bitmap[h * stride + ofs]
++				 & (1 << (7-w)))) ? fg : bg;
+           put_pixel (pixel, colour, xor);
+         }
+     }
+@@ -355,7 +362,13 @@ fb_load_font (const char *file, bdf_font_t *font)
+ 	     file, line, bdferr, ferror (font_file) ? " (read error)" : "");
+     }
+   else
+-    bdf_sort_glyphs (*font);
++    {
++      bdf_sort_glyphs (*font);
++#if QUAERENDO_INVENIETIS
++      dynafont_add_gnu_head (*font);
++      bdf_sort_glyphs (*font);
++#endif
++    }
+ 
+   fclose (font_file);
+   return err;
+diff --git a/console-client/vga-dynafont.c b/console-client/vga-dynafont.c
+index c662772..1efba6f 100644
+--- a/console-client/vga-dynafont.c
++++ b/console-client/vga-dynafont.c
+@@ -390,8 +390,8 @@ create_system_font (void)
+ #if QUAERENDO_INVENIETIS
+ #define GNU_HEAD_BEGIN (UNICODE_PRIVATE_USE_AREA + 0x0f00)
+ 
+-static void
+-add_gnu_head (bdf_font_t font)
++void
++dynafont_add_gnu_head (bdf_font_t font)
+ {
+ #define GNU_HEAD_WIDTH 6
+   static unsigned char gnu_head[][GNU_HEAD_WIDTH] =
+@@ -492,7 +492,7 @@ dynafont_new (bdf_font_t font, bdf_font_t font_italic, bdf_font_t font_bold,
+     return ENOMEM;
+ 
+ #if QUAERENDO_INVENIETIS
+-  add_gnu_head (font);
++  dynafont_add_gnu_head (font);
+ #endif
+   bdf_sort_glyphs (font);
+   df->font = font;
+diff --git a/console-client/vga-dynafont.h b/console-client/vga-dynafont.h
+index 0e80e04..f734049 100644
+--- a/console-client/vga-dynafont.h
++++ b/console-client/vga-dynafont.h
+@@ -33,6 +33,13 @@
+    dynafonts asynchronously.  */
+ typedef struct dynafont *dynafont_t;
+ 
++#if QUAERENDO_INVENIETIS
++/* Add the glyphs of the GNU head in the welcome message to FONT, unless it
++   already uses their code points.  The font must be sorted, and has to be
++   sorted again afterwards.  */
++void dynafont_add_gnu_head (bdf_font_t font);
++#endif
++
+ /* The representation for the unknown glyph is always at the same
+    location.  */
+ #define FONT_INDEX_UNKNOWN 0
+-- 
+2.43.0
+

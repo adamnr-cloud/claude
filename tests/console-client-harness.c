@@ -56,7 +56,7 @@ static void put (void *h, const char *str, int row)
 
 int main (void)
 {
-  for (int i = 0; i < 256; i++) { glyphs[i].bitmap = (unsigned char *) kdfb_font[i]; }
+  for (int i = 0; i < 256; i++) { glyphs[i].bitmap = (unsigned char *) kdfb_font[i]; glyphs[i].bbox.width = 8; glyphs[i].bbox.height = 16; }
   /* What GRUB passes on a 1366x768 ThinkPad per the host's efifb log.  */
   make_grub_mbi ();
   kernel_size = 118;	/* old kernel: struct ends right after colour info */

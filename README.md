@@ -64,8 +64,8 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    has the keyboard, and redraws its own text when the client exits, when the
    debugger starts and on halt. If the client is killed without closing the
    keyboard, the kernel console stays hidden until one of the last two.
-   Tested in QEMU by switching the state from gdb, not yet with a running
-   client. `patches/gnumach` doesn't have this fix.
+   Tested in QEMU by switching the state from gdb, and used on an X230 with
+   the client running. `patches/gnumach` doesn't have this fix.
 
 `patches/hurd` (against `6290b4cf`, Guix's pin; also applies to master as of
 21 December 2026):
@@ -81,6 +81,10 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
 3. **console-client: Say why the framebuffer driver failed to start.** Every
    font problem used to be reported as "Function not implemented"; now the
    failing step and the real error are printed.
+4. **console-client: Draw the GNU head and wide characters.** The logo in the
+   welcome message showed as question-mark boxes, because only the VGA text
+   driver added its glyphs to the font. Characters two cells wide (Chinese,
+   Japanese, Korean) were scrambled.
 
 ## Using it on Guix
 

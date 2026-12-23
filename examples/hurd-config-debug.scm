@@ -44,4 +44,6 @@
              (service hurd-console-size-service-type (list 170 48))
              (service static-networking-service-type
                       (list %loopback-static-networking))
-             %base-services/hurd))))
+             %base-services/hurd)))
+  ;; This kernel stops drawing on the screen while the Hurd console runs.
+  #:gnumach gnumach/fb-upstream)
