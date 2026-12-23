@@ -211,4 +211,11 @@ gnumach/fb-upstream."
     (inherit os)
     (kernel gnumach)
     (hurd hurd/fb)
+    ;; /hurd, where the translators such as the console server are run from,
+    ;; is a link into the system profile, so hurd/fb must be there too.
+    (packages (map (match-lambda
+                     ((? package? p)
+                      (if (string=? (package-name p) "hurd") hurd/fb p))
+                     (p p))
+                   (operating-system-packages os)))
     (services (hurd-fb-services (operating-system-user-services os)))))
