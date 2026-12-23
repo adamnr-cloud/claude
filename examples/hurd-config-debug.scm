@@ -42,6 +42,11 @@
       (cons* (service mach-console-getty-service-type)
              ;; Fill a 1366x768 screen.
              (service hurd-console-size-service-type (list 170 48))
+             ;; The Hurd's login doesn't read /etc/environment, where Guix
+             ;; puts the locale, so set it for login shells here.
+             (simple-service 'login-locale etc-profile-d-service-type
+                             (list (plain-file "locale.sh" "\
+export LANG=\"${LANG:-en_GB.utf8}\"\n")))
              (service static-networking-service-type
                       (list %loopback-static-networking))
              %base-services/hurd)))

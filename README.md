@@ -85,6 +85,9 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    welcome message showed as question-mark boxes, because only the VGA text
    driver added its glyphs to the font. Characters two cells wide (Chinese,
    Japanese, Korean) were scrambled.
+5. **console: Give wide characters two cells without the C.UTF-8 locale.** Guix
+   doesn't install that locale when it cross-compiles glibc, so the console
+   took every character to be one cell wide and cut wide ones in half.
 
 ## Using it on Guix
 

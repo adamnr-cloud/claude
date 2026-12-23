@@ -1,0 +1,71 @@
+From 041ef33c7da0978d0dfdbe492bb60b94d7b11be1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 13:08:45 +0000
+Subject: [PATCH] console: Give wide characters two cells without the C.UTF-8
+ locale
+
+The console relies on wcwidth to tell how many cells a character takes, and
+ignores that setting the locale can fail.  wcwidth then returns -1 for
+everything but ASCII, and wide characters lost their right half.  Guix does
+not install C.UTF-8 when it cross-compiles glibc, for example.
+---
+ console/display.c | 36 +++++++++++++++++++++++++++++++++---
+ 1 file changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/console/display.c b/console/display.c
+index 3f917d7..f776b75 100644
+--- a/console/display.c
++++ b/console/display.c
+@@ -1564,6 +1564,38 @@ altchar_to_ucs4 (wchar_t chr)
+     }
+ }
+ 
++/* Return the number of cells CHR takes.  wcwidth fails for everything but
++   ASCII if the C.UTF-8 locale is not installed, so know the main blocks of
++   wide characters without it.  */
++static int
++char_width (wchar_t chr)
++{
++  static const struct { wchar_t first, last; } wide[] =
++    {
++      { 0x1100, 0x115f },	/* Hangul Jamo.  */
++      { 0x2e80, 0x303e },	/* CJK radicals and punctuation.  */
++      { 0x3041, 0x3247 },	/* Kana to enclosed CJK.  */
++      { 0x3250, 0x4dbf },	/* CJK compatibility and extension A.  */
++      { 0x4e00, 0xa4c6 },	/* CJK ideographs and Yi.  */
++      { 0xa960, 0xa97c },	/* Hangul Jamo extended A.  */
++      { 0xac00, 0xd7a3 },	/* Hangul syllables.  */
++      { 0xf900, 0xfaff },	/* CJK compatibility ideographs.  */
++      { 0xfe30, 0xfe6b },	/* CJK compatibility and small forms.  */
++      { 0xff01, 0xff60 },	/* Fullwidth forms.  */
++      { 0xffe0, 0xffe6 },	/* Fullwidth signs.  */
++      { 0x20000, 0x3fffd }	/* Supplementary ideographs.  */
++    };
++  int width = wcwidth (chr);
++
++  if (width >= 0)
++    return width;
++
++  for (size_t i = 0; i < sizeof (wide) / sizeof (wide[0]); i++)
++    if (chr >= wide[i].first && chr <= wide[i].last)
++      return 2;
++  return 1;
++}
++
+ /* Display must be locked.  */
+ static void
+ display_output_one (display_t display, wchar_t chr)
+@@ -1633,9 +1665,7 @@ display_output_one (display_t display, wchar_t chr)
+ 	    idx = line * user->screen.width + user->cursor.col;
+ 	    int width, i;
+ 
+-	    width = wcwidth (chr);
+-	    if (width < 0)
+-	      width = 1;
++	    width = char_width (chr);
+ 
+ 	    if (display->insert_mode
+ 		&& user->cursor.col < user->screen.width - width)
+-- 
+2.43.0
+
