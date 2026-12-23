@@ -58,6 +58,14 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    upstream's console only works when GRUB uses `multiboot2`, and the
    `grub.cfg` Guix generates only uses `multiboot`. Same `--enable-linear-fb`
    switch as above, for x86_64 only.
+4. **kd: Leave the framebuffer to the user-land console while it runs.** The
+   kernel console and the Hurd console client draw on the same framebuffer,
+   each over the other's text. The kernel now stops drawing while the client
+   has the keyboard, and redraws its own text when the client exits, when the
+   debugger starts and on halt. If the client is killed without closing the
+   keyboard, the kernel console stays hidden until one of the last two.
+   Tested in QEMU by switching the state from gdb, not yet with a running
+   client. `patches/gnumach` doesn't have this fix.
 
 `patches/hurd` (against `6290b4cf`, Guix's pin; also applies to master as of
 21 December 2026):

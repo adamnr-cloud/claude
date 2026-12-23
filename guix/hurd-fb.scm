@@ -78,7 +78,9 @@
            (local-file
             "../patches/gnumach-upstream/0002-multiboot2-Pass-on-the-RGB-field-layout-of-the-frame.patch")
            (local-file
-            "../patches/gnumach-upstream/0003-x86_64-Request-video-information-through-multiboot1-.patch")))))
+            "../patches/gnumach-upstream/0003-x86_64-Request-video-information-through-multiboot1-.patch")
+           (local-file
+            "../patches/gnumach-upstream/0004-kd-Leave-the-framebuffer-to-the-user-land-console-wh.patch")))))
       (arguments
        (substitute-keyword-arguments (package-arguments gnumach)
          ((#:configure-flags flags ''())
