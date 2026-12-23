@@ -40,6 +40,8 @@
 
     (services
       (cons* (service mach-console-getty-service-type)
+             ;; Fill a 1366x768 screen.
+             (service hurd-console-size-service-type (list 170 48))
              (service static-networking-service-type
                       (list %loopback-static-networking))
              %base-services/hurd))))

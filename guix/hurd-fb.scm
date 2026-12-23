@@ -17,11 +17,13 @@
   #:use-module (gnu services hurd)
   #:use-module (gnu services shepherd)
   #:use-module (gnu system)
+  #:use-module (ice-9 match)
   #:export (gnumach/fb
             gnumach/fb-upstream
             rumpkernel/debian-9
             hurd/fb
             hurd-fb-services
+            hurd-console-size-service-type
             mach-console-getty-service-type
             operating-system-with-fb-console))
 
@@ -151,6 +153,32 @@
    (default-value hurd/fb)
    (description "Provide a login on the GNU Mach console, for when the Hurd
 console client doesn't work.")))
+
+;; Guix sets up /dev/vcs once, at the default 80x25, and afterwards leaves any
+;; existing translator alone.  Set it on each boot, before the Shepherd starts
+;; the console client.  By then boot code may already have started the old
+;; translator by looking up /dev/vcs/1, hence "--goaway --force".
+(define (hurd-console-size-activation size)
+  (match size
+    ((columns rows)
+     #~(system* #$(file-append hurd/fb "/bin/settrans")
+                "--passive" "--goaway" "--force"
+                "/dev/vcs" "/hurd/console"
+                #$(string-append "--width=" (number->string columns))
+                #$(string-append "--height=" (number->string rows))
+                ;; Total lines kept, scrollback included: twice the height,
+                ;; as with the defaults.
+                #$(string-append "--lines=" (number->string (* 2 rows)))))))
+
+(define hurd-console-size-service-type
+  (service-type
+   (name 'hurd-console-size)
+   (extensions
+    (list (service-extension activation-service-type
+                             hurd-console-size-activation)))
+   (default-value '(170 48))            ;1366x768 with the 8x16 font
+   (description "Set the size of the Hurd's virtual consoles, given as a list
+of columns and rows.")))
 
 (define (hurd-fb-services services)
   "Return SERVICES with the Hurd console, getty and login services using

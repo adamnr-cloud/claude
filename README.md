@@ -136,9 +136,17 @@ stops somewhere, the last lines on screen now say where. With `--enable-kdb`
 (Guix's default) a panic drops into `db>`, which also works on this screen.
 
 The console client uses an 80x25 area by default. That limit comes from the
-`/dev/vcs` translator, not the driver. To use the whole 1366x768 screen
-(170x48), run `settrans -fg /dev/vcs /hurd/console --width=170 --height=48`.
-I haven't tested that part.
+`/dev/vcs` translator, not the driver. To fill a 1366x768 screen, add
+`(service hurd-console-size-service-type (list 170 48))` (columns and rows) to the
+services. On an installed system, this does the same from the next boot on:
+
+```sh
+settrans --passive --keep-active /dev/vcs /hurd/console --width=170 --height=48 --lines=96
+```
+
+The size stays set after the service is removed; use 80 and 25 to go back.
+The driver's drawing is tested at 170x48 on a host, but neither way of
+setting the size has been tried on Hurd yet.
 
 ## What was verified, and what was not
 
