@@ -1,0 +1,47 @@
+From 034d067ab25119f45f6ec3d237b9b65241c45219 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:13:26 +0000
+Subject: [PATCH 03/11] console-client: Only use the framebuffer driver for RGB
+ framebuffers
+
+The type of the framebuffer was only compared with EGA text, so the driver
+was also used for indexed colour and for depths it does not support, writing
+three bytes for each pixel regardless.  Check the flag telling that there is
+framebuffer information, too.
+---
+ console-client/fb.c | 7 +++++++
+ console-client/fb.h | 3 +++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index ad23aaf3..0b2780f7 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -133,6 +133,13 @@ fb_get_multiboot_params (void)
+   if (bufptr != &buf[0])
+     vm_deallocate (mach_task_self (), (vm_address_t) bufptr, bytes_read);
+ 
++  /* This driver writes 8-bit red, green and blue values.  */
++  if (!(mbi.flags & MULTIBOOT_FRAMEBUFFER)
++      || mbi.fb_info.framebuffer_type != MULTIBOOT_FRAMEBUFFER_TYPE_RGB
++      || (mbi.fb_info.framebuffer_bpp != 24
++	  && mbi.fb_info.framebuffer_bpp != 32))
++    goto fail;
++
+   fb_width = mbi.fb_info.framebuffer_width;
+   fb_height = mbi.fb_info.framebuffer_height;
+   if (fb_width == 0 || fb_height == 0)
+diff --git a/console-client/fb.h b/console-client/fb.h
+index 123ef978..f9ebd37f 100644
+--- a/console-client/fb.h
++++ b/console-client/fb.h
+@@ -37,6 +37,9 @@ extern int fb_type;
+ error_t fb_get_multiboot_params (void);
+ error_t fb_display_init (void **handle, struct driver_ops *ops);
+ 
++/* Bit in multiboot_raw_info.flags telling that fb_info is valid.  */
++#define MULTIBOOT_FRAMEBUFFER	0x00001000
++
+ struct multiboot_framebuffer_info {
+     uint64_t framebuffer_addr;
+     uint32_t framebuffer_pitch;

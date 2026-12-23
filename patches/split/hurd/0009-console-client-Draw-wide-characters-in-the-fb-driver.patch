@@ -1,0 +1,80 @@
+From 17f4496b6647c940129ecfb64db44b8fe07ec65d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:14:13 +0000
+Subject: [PATCH 09/11] console-client: Draw wide characters in the fb driver
+
+Every glyph was taken to be one byte wide, which scrambled those of characters
+that take two cells, and the flag marking the second cell was not removed
+before looking up the glyph.  Draw one half in each cell, like the VGA driver
+does.
+---
+ console-client/fb.c | 25 ++++++++++++++++++++-----
+ 1 file changed, 20 insertions(+), 5 deletions(-)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index a1fa3aed..6e0894de 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -183,10 +183,23 @@ fail:
+ static int
+ glyph_pixel (struct bdf_glyph *gl, int x, int y)
+ {
++  /* The number of bytes for each row.  */
++  int stride = (gl->bbox.width + 7) / 8;
++
+   /* The bitmap only has as many rows as the glyph is high.  */
+   if (y >= gl->bbox.height)
+     return 0;
+-  return gl->bitmap[y] & (1 << (7 - x));
++  if (x >= 8 * stride)
++    return 0;
++  return gl->bitmap[y * stride + x / 8] & (1 << (7 - x % 8));
++}
++
++/* Return the first column of GL to draw for CH.  The second cell of a wide
++   character shows the right half of its glyph.  */
++static int
++glyph_left (struct bdf_glyph *gl, int ch)
++{
++  return (ch & CONS_WCHAR_CONTINUED) && gl->bbox.width > fb_wc ? fb_wc : 0;
+ }
+ 
+ static struct bdf_glyph *
+@@ -217,7 +230,8 @@ blit_glyph(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+ {
+   int w, h;
+ 
+-  struct bdf_glyph *gl = always_find_glyph(f, ch);
++  struct bdf_glyph *gl = always_find_glyph(f, ch & ~CONS_WCHAR_CONTINUED);
++  int left = glyph_left (gl, ch);
+ 
+   if (bg == -1)
+     bg = current_bg;
+@@ -231,7 +245,7 @@ blit_glyph(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+       for (w = 0; w < fb_wc; w++)
+         {
+           char *pixel = mem + h * fb_pitch + w * fb_bpp/8;
+-          uint32_t colour = glyph_pixel (gl, w, h) ? fg : bg;
++          uint32_t colour = glyph_pixel (gl, left + w, h) ? fg : bg;
+           pixel[0] = colour & 0xff;
+           pixel[1] = (colour >> 8) & 0xff;
+           pixel[2] = (colour >> 16) & 0xff;
+@@ -244,7 +258,8 @@ blit_glyph_xor(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+ {
+   int w, h;
+ 
+-  struct bdf_glyph *gl = always_find_glyph(f, ch);
++  struct bdf_glyph *gl = always_find_glyph(f, ch & ~CONS_WCHAR_CONTINUED);
++  int left = glyph_left (gl, ch);
+ 
+   if (bg == -1)
+     bg = current_bg;
+@@ -258,7 +273,7 @@ blit_glyph_xor(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+       for (w = 0; w < fb_wc; w++)
+         {
+           char *pixel = mem + h * fb_pitch + w * fb_bpp/8;
+-          uint32_t colour = glyph_pixel (gl, w, h) ? fg : bg;
++          uint32_t colour = glyph_pixel (gl, left + w, h) ? fg : bg;
+           pixel[0] ^= colour & 0xff;
+           pixel[1] ^= (colour >> 8) & 0xff;
+           pixel[2] ^= (colour >> 16) & 0xff;

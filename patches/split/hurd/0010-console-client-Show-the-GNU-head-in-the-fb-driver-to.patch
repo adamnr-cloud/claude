@@ -1,0 +1,79 @@
+From a98ac8642b8a410d3641d4c29f4e00615f294048 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:14:13 +0000
+Subject: [PATCH 10/11] console-client: Show the GNU head in the fb driver, too
+
+Only the VGA driver added the glyphs of the logo in the welcome message to its
+font, so the framebuffer driver showed the replacement character for them.
+---
+ console-client/fb.c           | 6 ++++++
+ console-client/vga-dynafont.c | 6 +++---
+ console-client/vga-dynafont.h | 7 +++++++
+ 3 files changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index 6e0894de..fca1b311 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -43,6 +43,7 @@
+ #include "vga-hw.h"
+ #include "vga-support.h"
+ #include "bdf.h"
++#include "vga-dynafont.h"
+ #include "unicode.h"
+ 
+ /* The font file.  */
+@@ -348,6 +349,11 @@ fb_display_start (void *handle)
+       return err;
+     }
+ 
++#if QUAERENDO_INVENIETIS
++  dynafont_add_gnu_head (disp->font);
++  bdf_sort_glyphs (disp->font);
++#endif
++
+   err = driver_add_display (&fb_display_ops, disp);
+   if (err)
+     {
+diff --git a/console-client/vga-dynafont.c b/console-client/vga-dynafont.c
+index c6627721..1efba6f6 100644
+--- a/console-client/vga-dynafont.c
++++ b/console-client/vga-dynafont.c
+@@ -390,8 +390,8 @@ create_system_font (void)
+ #if QUAERENDO_INVENIETIS
+ #define GNU_HEAD_BEGIN (UNICODE_PRIVATE_USE_AREA + 0x0f00)
+ 
+-static void
+-add_gnu_head (bdf_font_t font)
++void
++dynafont_add_gnu_head (bdf_font_t font)
+ {
+ #define GNU_HEAD_WIDTH 6
+   static unsigned char gnu_head[][GNU_HEAD_WIDTH] =
+@@ -492,7 +492,7 @@ dynafont_new (bdf_font_t font, bdf_font_t font_italic, bdf_font_t font_bold,
+     return ENOMEM;
+ 
+ #if QUAERENDO_INVENIETIS
+-  add_gnu_head (font);
++  dynafont_add_gnu_head (font);
+ #endif
+   bdf_sort_glyphs (font);
+   df->font = font;
+diff --git a/console-client/vga-dynafont.h b/console-client/vga-dynafont.h
+index 0e80e047..f7340491 100644
+--- a/console-client/vga-dynafont.h
++++ b/console-client/vga-dynafont.h
+@@ -33,6 +33,13 @@
+    dynafonts asynchronously.  */
+ typedef struct dynafont *dynafont_t;
+ 
++#if QUAERENDO_INVENIETIS
++/* Add the glyphs of the GNU head in the welcome message to FONT, unless it
++   already uses their code points.  The font must be sorted, and has to be
++   sorted again afterwards.  */
++void dynafont_add_gnu_head (bdf_font_t font);
++#endif
++
+ /* The representation for the unknown glyph is always at the same
+    location.  */
+ #define FONT_INDEX_UNKNOWN 0

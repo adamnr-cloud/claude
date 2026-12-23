@@ -1,0 +1,86 @@
+From 4a8e79b1af6651d4bd611afdff8afa0527bd82e4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:14:13 +0000
+Subject: [PATCH 11/11] console-client: Say why the fb driver cannot load its
+ font
+
+Every problem with the font was reported as "Function not implemented", even
+if the file was just missing.
+---
+ console-client/fb.c | 52 +++++++++++++++++++++++++++------------------
+ 1 file changed, 31 insertions(+), 21 deletions(-)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index fca1b311..4272347c 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -310,38 +310,48 @@ fb_fini(void)
+   munmap (vga_videomem, fb_pitch * fb_height);
+ }
+ 
++/* Load the BDF font in FILE into FONT.  */
++static error_t
++fb_load_font (const char *file, bdf_font_t *font)
++{
++  error_t err = 0;
++  bdf_error_t bdferr;
++  int line;
++  FILE *font_file = fopen (file, "r");
++
++  if (!font_file)
++    {
++      err = errno;
++      error (0, err, "Cannot open font %s", file);
++      return err;
++    }
++
++  bdferr = bdf_read (font_file, font, &line);
++  if (bdferr == BDF_NO_ERROR)
++    bdf_sort_glyphs (*font);
++  else
++    {
++      err = bdferr == BDF_SYSTEM_ERROR ? errno : EINVAL;
++      error (0, bdferr == BDF_SYSTEM_ERROR ? err : 0,
++	     "Cannot read font %s:%d: %s", file, line, bdf_strerror (bdferr));
++    }
++
++  fclose (font_file);
++  return err;
++}
++
+ /* Start the driver.  */
+ static error_t
+ fb_display_start (void *handle)
+ {
+   error_t err;
+   struct fb_display *disp = handle;
+-  FILE *font_file;
+ 
+   err = fb_init ();
+   if (err)
+     return err;
+ 
+-#define LOAD_FONT(x,y,z)						\
+-  do {									\
+-  font_file = fopen (fb_display_##x ?: DEFAULT_VGA_##y, "r");		\
+-  if (font_file)							\
+-    {									\
+-      bdf_error_t bdferr = bdf_read (font_file, &z, NULL);		\
+-      if (bdferr)							\
+-        {								\
+-          z = NULL;							\
+-	  err = ENOSYS;							\
+-	}								\
+-      else								\
+-	bdf_sort_glyphs (z);						\
+-      fclose (font_file);						\
+-    }									\
+-  else									\
+-    err = ENOSYS;							\
+-  } while (0)
+-
+-  LOAD_FONT (font, FONT, disp->font);
++  err = fb_load_font (fb_display_font ?: DEFAULT_VGA_FONT, &disp->font);
+   if (err)
+     {
+       fb_fini ();

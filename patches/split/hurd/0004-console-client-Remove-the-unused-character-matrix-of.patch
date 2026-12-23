@@ -1,0 +1,125 @@
+From a36e217123930b97e69e02ab52f735446d87bc42 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:13:27 +0000
+Subject: [PATCH 04/11] console-client: Remove the unused character matrix of
+ the fb driver
+
+The VGA driver keeps one to know which glyphs and colours to release.  The
+framebuffer driver has nothing to release, and never read it.  It has a fixed
+size, so scrolling wrote past its end on displays larger than 1920x1080.
+---
+ console-client/fb.c | 25 +------------------------
+ console-client/fb.h | 17 -----------------
+ 2 files changed, 1 insertion(+), 41 deletions(-)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index 0b2780f7..1427d87a 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -446,14 +446,12 @@ static error_t
+ fb_display_scroll (void *handle, int delta)
+ {
+   struct fb_display *disp = handle;
+-  int pixels, chars;
+-  uint32_t r;
++  int pixels;
+ 
+   if (abs(delta) > disp->height/fb_hc)
+     return ENOTSUP;
+ 
+   pixels = abs(delta)*fb_hc * disp->width;
+-  chars = abs(delta) * disp->width/fb_wc;
+ 
+   hide_mousecursor (disp);
+   hide_cursor (disp);
+@@ -474,19 +472,6 @@ fb_display_scroll (void *handle, int delta)
+ 		    fb_bpp/8 * disp->width * (disp->height + delta*fb_hc));
+     }
+ 
+-  if (delta > 0)
+-    {
+-      r = disp->height/fb_hc - delta;
+-      vga_memmove (&disp->refmatrix[0][0], &disp->refmatrix[0][0] + chars,
+-		    sizeof (struct fbchr) * disp->width/fb_wc * r);
+-    }
+-  else
+-    {
+-      r = 0;
+-      vga_memmove (&disp->refmatrix[0][0] + chars, &disp->refmatrix[0][0],
+-		    sizeof (struct fbchr) * disp->width/fb_wc * (disp->height/fb_hc + delta));
+-    }
+-
+   return 0;
+ }
+ 
+@@ -500,7 +485,6 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
+ {
+   struct fb_display *disp = handle;
+   char *pos;
+-  struct fbchr *refpos = &disp->refmatrix[row][col];
+   char *mouse_cursor_pos;
+ 
+   hide_mousecursor (disp);
+@@ -526,8 +510,6 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
+       /* The virtual console is smaller than the physical screen.  */
+       if (col >= current_width)
+         {
+-          size_t skip = disp->width/fb_wc - current_width;
+-          refpos += skip;
+           col = 0;
+           row += 1;
+         }
+@@ -557,11 +539,6 @@ fb_display_write (void *handle, conchar_t *str, size_t length,
+       if (pos == mouse_cursor_pos)
+         disp->mousecursor.visible = 0;
+ 
+-      refpos->used = 1;
+-      refpos->chr = charval;
+-      refpos->fgcol = fg;
+-      refpos->bgcol = bg;
+-      refpos++;
+       col++;
+ 
+       /* Go to next character.  */
+diff --git a/console-client/fb.h b/console-client/fb.h
+index f9ebd37f..6259ec9e 100644
+--- a/console-client/fb.h
++++ b/console-client/fb.h
+@@ -25,10 +25,6 @@
+ #include "display.h"
+ #include "vga-hw.h"
+ 
+-#define FB_VIDEO_MEM_MAX_W	1920
+-#define FB_VIDEO_MEM_MAX_H	1080
+-#define FB_VIDEO_MEM_MAX_BPP	32
+-
+ #define FONT_PIXELS_W		8
+ #define FONT_PIXELS_H		16
+ 
+@@ -90,14 +86,6 @@ struct multiboot_raw_info {
+     struct multiboot_framebuffer_info fb_info;
+ } __attribute__((packed));
+ 
+-struct fbchr
+-{
+-  wchar_t chr;
+-  unsigned int used : 1;
+-  unsigned int fgcol: 3;
+-  unsigned int bgcol: 3;
+-};
+-
+ typedef struct fb_mousecursor
+ {
+   float posx;
+@@ -120,11 +108,6 @@ struct fb_display
+   /* The position of the cursor (in characters) */
+   int cursor_pos_x;
+   int cursor_pos_y;
+-
+-  /* Remember for each cell on the display the glyph written to it and
+-     the colours assigned.  0 means unassigned.  */
+-
+-  struct fbchr refmatrix[FB_VIDEO_MEM_MAX_H / FONT_PIXELS_H][FB_VIDEO_MEM_MAX_W / FONT_PIXELS_W];
+ };
+ 
+ #endif

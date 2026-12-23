@@ -64,8 +64,7 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    has the keyboard, and redraws its own text when the client exits, when the
    debugger starts and on halt. If the client is killed without closing the
    keyboard, the kernel console stays hidden until one of the last two.
-   Tested in QEMU by switching the state from gdb, and used on an X230 with
-   the client running. `patches/gnumach` doesn't have this fix.
+   Tested in QEMU and on an X230 with the client running. `patches/gnumach` doesn't have this fix.
 
 `patches/hurd` (against `6290b4cf`, Guix's pin; also applies to master as of
 21 December 2026):
@@ -119,13 +118,12 @@ To boot upstream gnumach instead of the version Guix packages:
 entries, so existing Guix ones need no change. It leaves out Guix's own two
 gnumach patches: the `ACC_CALL_GATE` fix is already upstream, and the other
 only adds a version suffix. The rest of the system still uses the older gnumach
-headers, and that combination has not been booted. Keep the old menu entry.
+headers; that combination runs on an X230.
 
 If the Hurd console client doesn't start, Guix's login prompts are no use,
 because they are shown through it. `mach-console-getty-service-type` adds a login on
 the kernel's own console, which doesn't need the client;
-`examples/hurd-config-debug.scm` uses it, without `eth0` or SSH. It evaluates,
-but hasn't been booted yet.
+`examples/hurd-config-debug.scm` uses it, without `eth0` or SSH.
 
 Rebuild the Hurd system the way you normally do, adding `-L` for this
 repository, e.g.
@@ -160,8 +158,7 @@ settrans --passive --keep-active /dev/vcs /hurd/console --width=170 --height=48 
 ```
 
 The size stays set after the service is removed; use 80 and 25 to go back.
-The driver's drawing is tested at 170x48 on a host, but neither way of
-setting the size has been tried on Hurd yet.
+The service has been used at 170x48 on an X230.
 
 ## What was verified, and what was not
 
@@ -198,14 +195,14 @@ Verified here:
 
 Not verified:
 
-- **Real hardware.** Nothing here has run on the ThinkPad.
-- **A full Hurd boot to login with the patched console client.** No Hurd
-  userland was reachable from the build environment, so the patched driver
-  only ran in the host harness.
+- **The split patches on real hardware.** The older sets, which the Guix module
+  uses (`gnumach-upstream` and `hurd`), run on an X230 up to a login on the
+  Hurd console. `patches/split` has only run in QEMU.
 - **GRUB's coreboot platform.** QEMU can't run coreboot here. The coreboot
   path (`cbfb` driver, `auto;text` mode string) was checked by reading GRUB
   2.12 sources; `bochs-display` stands in for the missing text buffer.
-- **Building with Guix.** The packages were evaluated, not built.
+- **Building with Guix here.** The packages were only evaluated here; they have
+  been built on the X230.
 - **Speed.** The kernel console maps the framebuffer uncached. A full-screen
   scroll repaints about 2000 cells, which may be visibly slow on real hardware
   during boot. It only affects kernel messages, not the console client.
@@ -222,8 +219,14 @@ Not verified:
   lists upstream changes since the versions Guix packages, by area.
 - `tests/mkfont.py` regenerates `kd_fb_font.h` from `unifont.otf`.
 
+- `tests/fb-driver/run.sh HURD-SOURCE [FONT]` checks the Hurd framebuffer driver
+  in 15 cases.
+- `tests/gnumach-matrix.sh SRC OUTDIR CONFIG...` builds gnumach configurations.
+- `tests/hurd-boot/` boots Debian's 64-bit Hurd in QEMU with patched console parts.
+
 ## Upstream
 
-The patches are written to be sent to `bug-hurd@gnu.org` as they are
-(`git send-email patches/gnumach/*.patch`, and likewise for the hurd series).
-gnumach 0001 and hurd 0001 fix real bugs whether or not the rest goes in.
+Do not send these patches as they are. Guix refuses LLM-written code, and the
+Hurd maintainers should be asked first. `docs/upstreaming.md` has the details, a
+review of every patch, and the checks. `patches/split` holds the same work as
+smaller patches; the Guix module does not use them yet.

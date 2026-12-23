@@ -1,0 +1,53 @@
+From 9aed98ae67ac664792caf5966e3e9d16840432c7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:15:11 +0000
+Subject: [PATCH 3/3] x86_64: Request video information through multiboot1
+
+The multiboot1 header of the 32-bit kernel has asked for it since 7ea3a05d,
+but not the one of the 64-bit kernel, so boot loaders do not tell it about a
+framebuffer unless it is loaded with multiboot2.  Ask for EGA text, like the
+32-bit kernel does; GRUB then still gives a framebuffer where there is no EGA
+text, such as with EFI.
+---
+ x86_64/boothdr.S | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/x86_64/boothdr.S b/x86_64/boothdr.S
+index 8b368190..82f7bfd8 100644
+--- a/x86_64/boothdr.S
++++ b/x86_64/boothdr.S
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include <mach/machine/asm.h>
++#include <mach/machine/multiboot.h>
+ 
+ #include <i386/i386asm.h>
+ #include <i386/i386/proc_reg.h>
+@@ -40,8 +41,7 @@ boot_start:
+ 	jmp	boot_entry
+ 
+ 	/* MultiBoot header - see multiboot.h.	*/
+-#define	MULTIBOOT_MAGIC		0x1BADB002
+-#define MULTIBOOT_FLAGS		0x00000003
++#define MULTIBOOT_FLAGS	(MULTIBOOT_PAGE_ALIGN | MULTIBOOT_MEMORY_INFO | MULTIBOOT_VIDEO_MODE)
+ 	P2ALIGN(2)
+ boot_hdr:
+ 	.long	MULTIBOOT_MAGIC
+@@ -51,6 +51,16 @@ boot_hdr:
+ 	* XX this works OK until we need at least the 30th bit.
+ 	*/
+ 	.long	- (MULTIBOOT_MAGIC+MULTIBOOT_FLAGS)
++	/* Address fields, not used with ELF.  */
++	.long	0
++	.long	0
++	.long	0
++	.long	0
++	.long	0
++	.long	MULTIBOOT_VIDEO_MODE_TYPE_EGA_TEXT
++	.long	80
++	.long	25
++	.long	MULTIBOOT_VIDEO_PARAM_NO_PREFERENCE
+ 
+ /* Incorporate the multiboot2 header into the boot image. */
+ #include <machine/multiboot2_hdr_asm.h>

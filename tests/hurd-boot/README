@@ -1,0 +1,21 @@
+Boots a real 64-bit Hurd userland (Debian's installer image) in QEMU, with the
+console server and vga.so replaced by patched ones, and takes screenshots.
+Scratch scripts, kept so that the results can be repeated; run them from an
+empty work directory holding:
+
+  initrd.img                  uncompressed, from Debian's hurd-amd64 installer
+  ext2fs.static exec.static   from the same installer
+  kc                          kc.c, linked against Debian's hurd-amd64 libc
+  root/                       the initrd's own files (for the font)
+  loc/C.utf8/LC_CTYPE         glibc's C.UTF-8 locale; set LOC=1 to include it
+
+The root file system is a RAM disk, so the kernel also needs Debian's
+50_initrd.patch. That patch is for the test only.
+
+  mkinitrd.sh OUT [FILE DEST MODE]...              build the test initrd
+  mkboot.sh KERNEL ISO multiboot|multiboot2 INITRD init=/test.sh
+  watch.sh ISO KERNEL PREFIX GDB-PORT              five screenshots plus kd state
+
+test.sh prints colours, wide characters and the GNU head. extra.sh then writes
+to the kernel's console after 12 seconds. With a shorter delay it can run before
+the console client has taken the keyboard.

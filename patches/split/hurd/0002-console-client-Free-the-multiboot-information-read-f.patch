@@ -1,0 +1,25 @@
+From cb0ad2dbd5dbfb6904cfb51e82f21be263817182 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:13:26 +0000
+Subject: [PATCH 02/11] console-client: Free the multiboot information read
+ from the kernel
+
+device_read returns the data out of line if it does not fit in the buffer
+given, which was then leaked.
+---
+ console-client/fb.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index f4b76aec..ad23aaf3 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -130,6 +130,8 @@ fb_get_multiboot_params (void)
+     goto fail;
+ 
+   memcpy((void *)&mbi, (void *)bufptr, sizeof(struct multiboot_raw_info));
++  if (bufptr != &buf[0])
++    vm_deallocate (mach_task_self (), (vm_address_t) bufptr, bytes_read);
+ 
+   fb_width = mbi.fb_info.framebuffer_width;
+   fb_height = mbi.fb_info.framebuffer_height;

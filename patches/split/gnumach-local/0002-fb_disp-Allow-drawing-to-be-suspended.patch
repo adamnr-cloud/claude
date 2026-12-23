@@ -1,0 +1,84 @@
+From 25d6d8e990c4273cd084792c3eecd8ab4e009cc3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:53:22 +0000
+Subject: [PATCH 2/4] fb_disp: Allow drawing to be suspended
+
+The character buffer is kept up to date meanwhile, so that the text can be
+redrawn afterwards.
+---
+ i386/i386at/fb_disp.c | 27 +++++++++++++++++++++++++++
+ i386/i386at/fb_disp.h |  7 +++++++
+ 2 files changed, 34 insertions(+)
+
+diff --git a/i386/i386at/fb_disp.c b/i386/i386at/fb_disp.c
+index 12fa295a..36cbc327 100644
+--- a/i386/i386at/fb_disp.c
++++ b/i386/i386at/fb_disp.c
+@@ -124,6 +124,7 @@ static uint32_t fb_pitch;
+ static uint32_t fb_chars_w, fb_chars_h;
+ static uint8_t *fb_chars_buf;
+ static uint8_t  fb_bpp; /* bytes per pixel (not bits) */
++static boolean_t fb_visible = TRUE;
+ 
+ static const uint32_t fb_font_h = 14;
+ static const uint32_t fb_font_w = 8;
+@@ -237,6 +238,9 @@ fb_disp_set_dimensions (uint32_t cols, uint32_t rows, uint8_t *charsbuf)
+ static void
+ fb_paint_cursor (fb_disp_pos_t pos, uint8_t colour)
+ {
++  if (!fb_visible)
++    return;
++
+   uint8_t *addr = fb_xyb2addr (fb_xc2xb (fb_pos2xc (pos)),
+ 			       fb_yc2yb (fb_pos2yc (pos)) + fb_font_h);
+ 
+@@ -258,6 +262,9 @@ fb_drawchar (fb_disp_pos_t x, fb_disp_pos_t y, char ch)
+ {
+   uint8_t *to, *from;
+ 
++  if (!fb_visible)
++    return;
++
+   if (ch < fb_font_cmin || ch > fb_font_cmax)
+     ch = '?';
+ 
+@@ -401,3 +408,23 @@ fb_disp_cls (void)
+       addr += fb_pitch;
+     }
+ }
++
++boolean_t
++fb_disp_set_visible (boolean_t visible)
++{
++  if (fb_chars_buf == NULL || visible == fb_visible)
++    return FALSE;
++
++  fb_visible = visible;
++
++  if (visible)
++    {
++      fb_disp_cls ();
++
++      for (fb_disp_pos_t pos = 0; pos < fb_chars_w * fb_chars_h; pos++)
++	if (fb_chars_buf[pos] && fb_chars_buf[pos] != ' ')
++	  fb_drawchar (fb_pos2xc (pos), fb_pos2yc (pos), fb_chars_buf[pos]);
++    }
++
++  return TRUE;
++}
+diff --git a/i386/i386at/fb_disp.h b/i386/i386at/fb_disp.h
+index 57d77c8a..8195256d 100644
+--- a/i386/i386at/fb_disp.h
++++ b/i386/i386at/fb_disp.h
+@@ -116,4 +116,11 @@ fb_disp_show_cursor (fb_disp_pos_t pos);
+ void
+ fb_disp_hide_cursor (fb_disp_pos_t pos);
+ 
++/* Stop or resume drawing.  While the display is not visible, the character
++   buffer is still kept up to date but the frame buffer is not touched, so
++   that something else can use it.  Making it visible again redraws all the
++   characters, but not the cursor.  Returns TRUE if the state changed. */
++boolean_t
++fb_disp_set_visible (boolean_t visible);
++
+ #endif /* _FB_DISP_H_ */

@@ -1,0 +1,4 @@
+# mkinitrd.sh OUT [file dest mode]... : initrd with test files and replacements
+o=$1; shift; cp initrd.img $o
+{ echo "write test.sh test.sh"; echo "sif test.sh mode 0100755"; echo "write kc kc"; echo "sif kc mode 0100755"; echo "write extra.sh extra.sh"; echo "sif extra.sh mode 0100755"; echo "rm /usr/lib/hurd/setup-translators"; echo "mkdir /share"; echo "mkdir /share/hurd"; echo "write root/usr/share/hurd/vga-system.bdf /share/hurd/vga-system.bdf"; [ -z "$LOC" ] || { echo "mkdir /usr/lib/locale"; echo "mkdir /usr/lib/locale/C.utf8"; echo "write loc/C.utf8/LC_CTYPE /usr/lib/locale/C.utf8/LC_CTYPE"; }; echo "write st.sh /usr/lib/hurd/setup-translators"; echo "sif /usr/lib/hurd/setup-translators mode 0100755"
+while [ $# -gt 0 ]; do echo "rm $2"; echo "write $1 $2"; echo "sif $2 mode 0$3"; shift 3; done; } | debugfs -w $o -f - >/dev/null 2>&1

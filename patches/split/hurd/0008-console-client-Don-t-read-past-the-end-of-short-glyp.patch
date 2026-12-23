@@ -1,0 +1,50 @@
+From a996517a0f7da3d413db73d80529790310fdb491 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:14:13 +0000
+Subject: [PATCH 08/11] console-client: Don't read past the end of short glyphs
+ in the fb driver
+
+Glyphs can have fewer than 16 rows, but 16 were always read from the bitmap.
+---
+ console-client/fb.c | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index 9a158de9..a1fa3aed 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -179,6 +179,16 @@ fail:
+   return ret;
+ }
+ 
++/* Return whether to draw the pixel at column X and row Y of glyph GL.  */
++static int
++glyph_pixel (struct bdf_glyph *gl, int x, int y)
++{
++  /* The bitmap only has as many rows as the glyph is high.  */
++  if (y >= gl->bbox.height)
++    return 0;
++  return gl->bitmap[y] & (1 << (7 - x));
++}
++
+ static struct bdf_glyph *
+ always_find_glyph(bdf_font_t f, int ch)
+ {
+@@ -221,7 +231,7 @@ blit_glyph(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+       for (w = 0; w < fb_wc; w++)
+         {
+           char *pixel = mem + h * fb_pitch + w * fb_bpp/8;
+-          uint32_t colour = (gl->bitmap[h] & (1 << (7-w))) ? fg : bg;
++          uint32_t colour = glyph_pixel (gl, w, h) ? fg : bg;
+           pixel[0] = colour & 0xff;
+           pixel[1] = (colour >> 8) & 0xff;
+           pixel[2] = (colour >> 16) & 0xff;
+@@ -248,7 +258,7 @@ blit_glyph_xor(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+       for (w = 0; w < fb_wc; w++)
+         {
+           char *pixel = mem + h * fb_pitch + w * fb_bpp/8;
+-          uint32_t colour = (gl->bitmap[h] & (1 << (7-w))) ? fg : bg;
++          uint32_t colour = glyph_pixel (gl, w, h) ? fg : bg;
+           pixel[0] ^= colour & 0xff;
+           pixel[1] ^= (colour >> 8) & 0xff;
+           pixel[2] ^= (colour >> 16) & 0xff;

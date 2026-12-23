@@ -1,0 +1,154 @@
+From 9fcde0fb951173e7f4e6f0f2d4e262aa5f4587b0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:13:52 +0000
+Subject: [PATCH 06/11] console-client: Use the pixel format of the framebuffer
+
+Pixels were always written as red, green, blue, but blue usually comes first,
+so red and blue were swapped.  Use the field positions from the boot loader.
+
+Those were read from the wrong offset.  The multiboot specification puts them
+right after framebuffer_type, but in GRUB, where the structure is not packed,
+they are aligned to 4 bytes.
+---
+ console-client/fb.c | 42 ++++++++++++++++++++++++++++++++++--------
+ console-client/fb.h |  3 +++
+ 2 files changed, 37 insertions(+), 8 deletions(-)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index 1bc8803e..fd5a9427 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -25,6 +25,7 @@
+ #include <iconv.h>
+ #include <argp.h>
+ #include <string.h>
++#include <stddef.h>
+ #include <stdint.h>
+ 
+ #include <sys/io.h>
+@@ -54,6 +55,9 @@ static int fb_width;
+ static int fb_height;
+ static int fb_bpp;
+ static int fb_pitch;		/* Bytes per scan line.  */
++static int fb_red_pos;		/* Bit positions of the colours in a pixel.  */
++static int fb_green_pos;
++static int fb_blue_pos;
+ static int fb_wc;
+ static int fb_hc;
+ 
+@@ -110,7 +114,10 @@ fb_get_multiboot_params (void)
+   struct multiboot_raw_info mbi;
+   char buf[sizeof(struct multiboot_raw_info)];
+   char *bufptr = &buf[0];
+-  uint32_t bytes = sizeof(struct multiboot_raw_info);
++  /* Without the padding at the end, which the structure of older kernels does
++     not have.  They refuse to return more than its size.  */
++  uint32_t bytes = offsetof (struct multiboot_raw_info,
++			     fb_info.framebuffer_blue_mask_size) + 1;
+   uint32_t bytes_read = 0;
+ 
+   ret = get_privileged_ports (NULL, &master_device);
+@@ -130,15 +137,18 @@ fb_get_multiboot_params (void)
+   if (bytes_read != bytes)
+     goto fail;
+ 
+-  memcpy((void *)&mbi, (void *)bufptr, sizeof(struct multiboot_raw_info));
++  memcpy((void *)&mbi, (void *)bufptr, bytes);
+   if (bufptr != &buf[0])
+     vm_deallocate (mach_task_self (), (vm_address_t) bufptr, bytes_read);
+ 
+-  /* This driver writes 8-bit red, green and blue values.  */
++  /* This driver writes red, green and blue values of 8 bits each.  */
+   if (!(mbi.flags & MULTIBOOT_FRAMEBUFFER)
+       || mbi.fb_info.framebuffer_type != MULTIBOOT_FRAMEBUFFER_TYPE_RGB
+       || (mbi.fb_info.framebuffer_bpp != 24
+-	  && mbi.fb_info.framebuffer_bpp != 32))
++	  && mbi.fb_info.framebuffer_bpp != 32)
++      || mbi.fb_info.framebuffer_red_field_position > 16
++      || mbi.fb_info.framebuffer_green_field_position > 16
++      || mbi.fb_info.framebuffer_blue_field_position > 16)
+     goto fail;
+ 
+   fb_width = mbi.fb_info.framebuffer_width;
+@@ -149,6 +159,9 @@ fb_get_multiboot_params (void)
+     goto fail;
+   fb_ptr = mbi.fb_info.framebuffer_addr;
+   fb_type = mbi.fb_info.framebuffer_type;
++  fb_red_pos = mbi.fb_info.framebuffer_red_field_position;
++  fb_green_pos = mbi.fb_info.framebuffer_green_field_position;
++  fb_blue_pos = mbi.fb_info.framebuffer_blue_field_position;
+   fb_wc = FONT_PIXELS_W;
+   fb_hc = FONT_PIXELS_H;
+   return ret;
+@@ -173,6 +186,15 @@ always_find_glyph(bdf_font_t f, int ch)
+   return g;
+ }
+ 
++/* Convert COLOUR, given as 0xRRGGBB, to the pixel format of the framebuffer.  */
++static uint32_t
++fb_pixel (uint32_t colour)
++{
++  return ((colour >> 16) & 0xff) << fb_red_pos
++	 | ((colour >> 8) & 0xff) << fb_green_pos
++	 | (colour & 0xff) << fb_blue_pos;
++}
++
+ static void
+ blit_glyph(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+ {
+@@ -184,6 +206,8 @@ blit_glyph(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+     bg = current_bg;
+   if (fg == -1)
+     fg = current_fg;
++  fg = fb_pixel (fg);
++  bg = fb_pixel (bg);
+ 
+   for (h = 0; h < fb_hc; h++)
+     {
+@@ -191,9 +215,9 @@ blit_glyph(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+         {
+           char *pixel = mem + h * fb_pitch + w * fb_bpp/8;
+           uint32_t colour = (gl->bitmap[h] & (1 << (7-w))) ? fg : bg;
+-          pixel[0] = (colour >> 16) & 0xff;
++          pixel[0] = colour & 0xff;
+           pixel[1] = (colour >> 8) & 0xff;
+-          pixel[2] = colour & 0xff;
++          pixel[2] = (colour >> 16) & 0xff;
+         }
+     }
+ }
+@@ -209,6 +233,8 @@ blit_glyph_xor(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+     bg = current_bg;
+   if (fg == -1)
+     fg = current_fg;
++  fg = fb_pixel (fg);
++  bg = fb_pixel (bg);
+ 
+   for (h = 0; h < fb_hc; h++)
+     {
+@@ -216,9 +242,9 @@ blit_glyph_xor(bdf_font_t f, char *mem, int ch, uint32_t fg, uint32_t bg)
+         {
+           char *pixel = mem + h * fb_pitch + w * fb_bpp/8;
+           uint32_t colour = (gl->bitmap[h] & (1 << (7-w))) ? fg : bg;
+-          pixel[0] ^= (colour >> 16) & 0xff;
++          pixel[0] ^= colour & 0xff;
+           pixel[1] ^= (colour >> 8) & 0xff;
+-          pixel[2] ^= colour & 0xff;
++          pixel[2] ^= (colour >> 16) & 0xff;
+         }
+     }
+ }
+diff --git a/console-client/fb.h b/console-client/fb.h
+index 6259ec9e..3739ab48 100644
+--- a/console-client/fb.h
++++ b/console-client/fb.h
+@@ -46,6 +46,9 @@ struct multiboot_framebuffer_info {
+ #define MULTIBOOT_FRAMEBUFFER_TYPE_RGB          1
+ #define MULTIBOOT_FRAMEBUFFER_TYPE_EGA_TEXT     2
+     uint8_t framebuffer_type;
++    /* The multiboot specification does not mention this padding, but GRUB
++       aligns the union to 4 bytes.  */
++    uint16_t framebuffer_reserved;
+     union
+     {
+         struct

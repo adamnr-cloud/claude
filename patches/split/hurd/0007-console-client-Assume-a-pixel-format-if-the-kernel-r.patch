@@ -1,0 +1,31 @@
+From b912cfabb895f75eee1da78bdb1e5244050f6c3a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:13:52 +0000
+Subject: [PATCH 07/11] console-client: Assume a pixel format if the kernel
+ reports none
+
+When booted through multiboot2, gnumach describes the framebuffer without the
+positions and sizes of the colours.  With all the positions at 0, the colours
+would be mixed up.
+---
+ console-client/fb.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/console-client/fb.c b/console-client/fb.c
+index fd5a9427..9a158de9 100644
+--- a/console-client/fb.c
++++ b/console-client/fb.c
+@@ -162,6 +162,13 @@ fb_get_multiboot_params (void)
+   fb_red_pos = mbi.fb_info.framebuffer_red_field_position;
+   fb_green_pos = mbi.fb_info.framebuffer_green_field_position;
+   fb_blue_pos = mbi.fb_info.framebuffer_blue_field_position;
++  if (mbi.fb_info.framebuffer_red_mask_size == 0)
++    {
++      /* The kernel does not know, so assume the most common one.  */
++      fb_red_pos = 16;
++      fb_green_pos = 8;
++      fb_blue_pos = 0;
++    }
+   fb_wc = FONT_PIXELS_W;
+   fb_hc = FONT_PIXELS_H;
+   return ret;

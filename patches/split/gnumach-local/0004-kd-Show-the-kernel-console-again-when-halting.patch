@@ -1,0 +1,60 @@
+From 48ad81e1d2ae8f6f3942b64f6bfb030378a8cfbf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:53:22 +0000
+Subject: [PATCH 4/4] kd: Show the kernel console again when halting
+
+The messages printed then say that the power can be cut.
+---
+ i386/i386at/kd.c        | 13 +++++++++++++
+ i386/i386at/kd.h        |  1 +
+ i386/i386at/model_dep.c |  1 +
+ 3 files changed, 15 insertions(+)
+
+diff --git a/i386/i386at/kd.c b/i386/i386at/kd.c
+index cf4bb1d2..7af0f2ef 100644
+--- a/i386/i386at/kd.c
++++ b/i386/i386at/kd.c
+@@ -2833,6 +2833,19 @@ kd_update_visible(void)
+ #endif /* KD_HAS_FRAMEBUFFER */
+ }
+ 
++/*
++ * kd_reclaim:
++ *
++ *	Take the keyboard and screen back from any user-land console, for the
++ *	messages shown once the system is halted.
++ */
++void
++kd_reclaim(void)
++{
++	kb_mode = KB_ASCII;
++	kd_update_visible();
++}
++
+ #ifdef KD_HAS_FRAMEBUFFER
+ static void
+ kd_fb_charput (csrpos_t pos, char ch, char charattr)
+diff --git a/i386/i386at/kd.h b/i386/i386at/kd.h
+index 0e9fc486..66b6ebf9 100644
+--- a/i386/i386at/kd.h
++++ b/i386/i386at/kd.h
+@@ -612,6 +612,7 @@ struct kbentry {
+ extern	int	kb_mode;
+ 
+ extern void kd_update_visible (void);
++extern void kd_reclaim (void);
+ #endif
+ 
+ struct X_kdb {
+diff --git a/i386/i386at/model_dep.c b/i386/i386at/model_dep.c
+index 992099fd..169df7b2 100644
+--- a/i386/i386at/model_dep.c
++++ b/i386/i386at/model_dep.c
+@@ -297,6 +297,7 @@ void halt_all_cpus(boolean_t reboot)
+ #ifdef	MACH_HYP
+ 	    hyp_halt();
+ #endif	/* MACH_HYP */
++	    kd_reclaim();
+ 	    printf("Shutdown completed successfully, now in tight loop.\n");
+ 	    printf("You can safely power off the system or hit ctl-alt-del to reboot\n");
+ 	    (void) spl0();

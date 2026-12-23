@@ -1,0 +1,60 @@
+From 597fa09ad864da9ec5cdf3ddc268e66421f4437e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:53:22 +0000
+Subject: [PATCH 1/4] x86_64: Add --enable-linear-fb
+
+GRUB's multiboot command only sets up a framebuffer when the kernel's
+multiboot1 header asks for one; the default header prefers EGA text, which is
+kept.  The multiboot2 header needs no such option.
+---
+ configure.ac     | 7 +++++++
+ x86_64/boothdr.S | 9 ++++++++-
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/configure.ac b/configure.ac
+index a5708825..942c170c 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -159,6 +159,13 @@ AS_HELP_STRING([--enable-user32], [enable 32-bit user space on a 64-bit kernel])
+   AM_CONDITIONAL([enable_user32], [false])
+ [fi]
+ 
++AC_ARG_ENABLE([linear-fb],
++AS_HELP_STRING([--enable-linear-fb], [ask multiboot1 boot loaders for a linear
++  framebuffer instead of EGA text mode (x86_64 only)]))
++[if [ x"$enable_linear_fb" = xyes ]; then]
++  AC_DEFINE([LINEAR_FB], [1], [prefer a linear framebuffer console])
++[fi]
++
+ 
+ # Platform-specific configuration.
+ 
+diff --git a/x86_64/boothdr.S b/x86_64/boothdr.S
+index 82f7bfd8..e952636a 100644
+--- a/x86_64/boothdr.S
++++ b/x86_64/boothdr.S
+@@ -51,16 +51,23 @@ boot_hdr:
+ 	* XX this works OK until we need at least the 30th bit.
+ 	*/
+ 	.long	- (MULTIBOOT_MAGIC+MULTIBOOT_FLAGS)
+-	/* Address fields, not used with ELF.  */
++	/* Address fields, unused for ELF but needed to place the video fields.  */
+ 	.long	0
+ 	.long	0
+ 	.long	0
+ 	.long	0
+ 	.long	0
++#ifdef LINEAR_FB
++	.long	MULTIBOOT_VIDEO_MODE_TYPE_LINEARFB
++	.long	MULTIBOOT_VIDEO_PARAM_NO_PREFERENCE
++	.long	MULTIBOOT_VIDEO_PARAM_NO_PREFERENCE
++	.long	32
++#else
+ 	.long	MULTIBOOT_VIDEO_MODE_TYPE_EGA_TEXT
+ 	.long	80
+ 	.long	25
+ 	.long	MULTIBOOT_VIDEO_PARAM_NO_PREFERENCE
++#endif
+ 
+ /* Incorporate the multiboot2 header into the boot image. */
+ #include <machine/multiboot2_hdr_asm.h>

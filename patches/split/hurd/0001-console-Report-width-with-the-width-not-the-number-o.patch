@@ -1,0 +1,25 @@
+From 0d43277438f1909be874f95959c7c106d9c0d642 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:13:26 +0000
+Subject: [PATCH 01/11] console: Report --width with the width, not the number
+ of lines
+
+netfs_append_args printed cons->lines as the value of --width, so fsysopts
+showed a wrong width once it differed from the default.
+---
+ console/console.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/console/console.c b/console/console.c
+index f6b809d7..74cc5e52 100644
+--- a/console/console.c
++++ b/console/console.c
+@@ -1624,7 +1624,7 @@ netfs_append_args (char **argz, size_t *argz_len)
+   if (!err && cons->width != DEFAULT_WIDTH)
+     {
+       char *buf;
+-      if (asprintf (&buf, "--width=%d", cons->lines) < 0)
++      if (asprintf (&buf, "--width=%d", cons->width) < 0)
+ 	err = ENOMEM;
+       else
+ 	err = argz_add (argz, argz_len, buf);

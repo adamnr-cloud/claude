@@ -1,0 +1,89 @@
+From 4ab129509d06d4afaf48361ba6dfc46fa45df254 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:53:22 +0000
+Subject: [PATCH 3/4] kd: Leave the framebuffer to the user-land console while
+ it runs
+
+The kernel console and the Hurd console client draw on the same framebuffer,
+so output from one ends up on top of the other.  Stop drawing while something
+reads raw keyboard events, as the client does.  Redraw once the keyboard is
+given back and when entering the kernel debugger.
+---
+ i386/i386at/kd.c       | 22 ++++++++++++++++++++++
+ i386/i386at/kd.h       |  2 ++
+ i386/i386at/kd_event.c |  2 ++
+ 3 files changed, 26 insertions(+)
+
+diff --git a/i386/i386at/kd.c b/i386/i386at/kd.c
+index 7beac7a8..cf4bb1d2 100644
+--- a/i386/i386at/kd.c
++++ b/i386/i386at/kd.c
+@@ -455,6 +455,7 @@ cnpollc(boolean_t on)
+ 		    --kd_pollc;
+ 		}
+ 	}
++	kd_update_visible();
+ }
+ 
+ 
+@@ -2811,6 +2812,27 @@ kd_noopreset(void)
+ {
+ }
+ 
++/*
++ * kd_update_visible:
++ *
++ *	The frame buffer is shared with user-land consoles, such as the
++ *	Hurd's, which map it through /dev/mem.  They read raw keyboard events,
++ *	so take that as a sign that one is running, and leave the screen to
++ *	it, except while the kernel debugger is active.
++ */
++void
++kd_update_visible(void)
++{
++#ifdef KD_HAS_FRAMEBUFFER
++	spl_t s = SPLKD();
++
++	if (fb_disp_set_visible(kb_mode != KB_EVENT || kd_pollc > 0)
++	    && (kb_mode != KB_EVENT || kd_pollc > 0))
++		fb_disp_show_cursor(kd_curpos / ONE_SPACE);
++	splx(s);
++#endif /* KD_HAS_FRAMEBUFFER */
++}
++
+ #ifdef KD_HAS_FRAMEBUFFER
+ static void
+ kd_fb_charput (csrpos_t pos, char ch, char charattr)
+diff --git a/i386/i386at/kd.h b/i386/i386at/kd.h
+index a028bde2..0e9fc486 100644
+--- a/i386/i386at/kd.h
++++ b/i386/i386at/kd.h
+@@ -610,6 +610,8 @@ struct kbentry {
+ 
+ #ifdef	KERNEL
+ extern	int	kb_mode;
++
++extern void kd_update_visible (void);
+ #endif
+ 
+ struct X_kdb {
+diff --git a/i386/i386at/kd_event.c b/i386/i386at/kd_event.c
+index 429d430c..24a11509 100644
+--- a/i386/i386at/kd_event.c
++++ b/i386/i386at/kd_event.c
+@@ -142,6 +142,7 @@ kbdclose(
+ 	kb_mode = KB_ASCII;
+ 	kdq_reset(&kbd_queue);
+ 	splx(s);
++	kd_update_visible();
+ }
+ 
+ 
+@@ -176,6 +177,7 @@ io_return_t kbdsetstat(
+ 	switch (flavor) {
+ 	    case KDSKBDMODE:
+ 		kb_mode = *data;
++		kd_update_visible();
+ 		/* XXX - what to do about unread events? */
+ 		/* XXX - should check that 'data' contains an OK valud */
+ 		break;
