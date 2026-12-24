@@ -163,7 +163,66 @@ The size stays set after the service is removed; use 80 and 25 to go back.
 The driver's drawing is tested at 170x48 on a host, but neither way of
 setting the size has been tried on Hurd yet.
 
+## A GNOME desktop
+
+**GNOME Shell doesn't run on the Hurd at the moment.** It needs Mutter, which
+needs Wayland, libinput and logind, and gjs, which needs SpiderMonkey. On
+24 December 2026 Debian's hurd-amd64 port, the most complete one, had none of
+mutter, gjs and gnome-shell: `wayland` fails to build there (no
+`SFD_CLOEXEC`), and `mozjs140` doesn't accept GNU as an operating system.
+
+What runs here is the part of GNOME that only needs X11: Metacity, the window
+manager GNOME had before the Shell (GNOME Flashback still uses it), GTK 3 and
+GNOME Terminal. There is no panel, so programs are started from the terminal.
+
+![Metacity on Guix GNU/Hurd](docs/10-guix-hurd-metacity.png)
+
+- `xf86-video-hurdfb/` is an Xorg video driver for the framebuffer that the
+  boot loader hands to GNU Mach. Xorg had none that works here: `fbdev` needs
+  Linux and `vesa` needs a video BIOS.
+- `guix/hurd-desktop.scm` has Xorg without what needs Linux or Mesa, a console
+  service that hands the keyboard and mouse to X, and `start-desktop`.
+- `guix/hurd-gnome.scm` has GTK 3, Metacity and GNOME Terminal in variants
+  that cross-compile for the Hurd, and the session.
+- `examples/hurd-config-desktop.scm` is `hurd-config-debug.scm` plus these.
+
+Log in on the Hurd console and run
+
+```sh
+sudo start-desktop
+```
+
+X runs as root, because it maps the framebuffer; the session runs as you.
+Leave by closing the terminal or with Ctrl-Alt-Backspace; the console comes
+back. The logs are `/var/log/Xorg.0.log`, `/var/log/Xorg.0.stderr` and
+`~/.start-desktop.log`. If GNOME Terminal can't start, xterm opens instead.
+
+The keyboard layout is the `#:keyboard-layout` in the configuration (`"gb"` in
+the example).
+
+Tested by building the example with `guix system init` into a disk with the
+Hurd on its fourth partition, and booting it in QEMU, without KVM, on a
+1366x768 framebuffer with no text mode: login, `sudo start-desktop` as an
+ordinary user, typing with the UK layout, moving windows, closing the session,
+the return to the console, and `halt`. The packages build in Guix's isolated
+build environment.
+
+Not tested: the ThinkPad, its TrackPoint and touchpad (they need to act as a
+PS/2 mouse), Ctrl-Alt-Backspace, and speed on real hardware.
+
+Known limits:
+
+- No 3D, no video modes other than the boot loader's, no sound.
+- Settings changes are saved, but running programs don't notice them: GLib has
+  no file monitor on the Hurd.
+- No SVG icons, because librsvg needs Rust for the target.
+- An ordinary user can't own the terminals they open, so GNOME Terminal is
+  patched to do without, as xterm does. Other users of the machine can then
+  access them.
+
 ## What was verified, and what was not
+
+This section is about the console; for the desktop, see above.
 
 Verified here:
 

@@ -12,10 +12,17 @@
   #:use-module (guix download)
   #:use-module (hurd-desktop)
   #:use-module (gnu packages bash)
+  #:use-module (gnu packages c)
+  #:use-module (gnu packages compression)
+  #:use-module (gnu packages cpp)
   #:use-module (gnu packages fontutils)
   #:use-module (gnu packages freedesktop)
   #:use-module (gnu packages fribidi)
   #:use-module (gnu packages gettext)
+  #:use-module (gnu packages gperf)
+  #:use-module (gnu packages linux)
+  #:use-module (gnu packages pcre)
+  #:use-module (gnu packages xml)
   #:use-module (gnu packages gl)
   #:use-module (gnu packages glib)
   #:use-module (gnu packages gnome)
@@ -24,6 +31,7 @@
   #:use-module (gnu packages autotools)
   #:use-module (gnu packages pkg-config)
   #:use-module (gnu packages python)
+  #:use-module (gnu packages tls)
   #:use-module (gnu packages web)
   #:use-module (gnu packages xdisorg)
     #:use-module (gnu packages xorg)
@@ -33,6 +41,8 @@
             gsettings-desktop-schemas/hurd
             gtk+/hurd
             metacity/hurd
+            vte/hurd
+            gnome-terminal/hurd
             hurd-session/metacity))
 
 ;; Ghostscript and Spectre are for cairo's tests; libpaper, which they need,
@@ -111,7 +121,8 @@
                    ;; There are no GNOME backgrounds or fonts to refer to.
                    (substitute* (find-files "schemas"
                                             "\\.gschema\\.xml\\.in$")
-                     (("'Source Code Pro 10'") "'Monospace 11'")))))))
+                     (("'Adwaita Mono 11'") "'Monospace 11'")
+                     (("'Adwaita Sans 11'") "'Sans 11'")))))))
     (inputs (list glib))
     (native-inputs
      (list gettext-minimal `(,glib "bin") pkg-config python))))
@@ -187,18 +198,112 @@
            libxinerama libxpresent libxrandr libxrender libxres/hurd
            pango/hurd startup-notification/hurd))))
 
-;; Metacity and a terminal.  Closing the terminal ends the session.
+;; These two only fail to build their tests and extras.
+(define fast-float/hurd
+  (package
+    (inherit fast-float)
+    (arguments (list #:tests? #f #:configure-flags #~(list "-DFASTFLOAT_TEST=OFF")))
+    (native-inputs '())))
+
+(define simdutf/hurd
+  (package
+    (inherit simdutf)
+    (arguments
+     (list #:tests? #f
+           #:configure-flags
+           #~(list "-DBUILD_SHARED_LIBS=ON" "-DSIMDUTF_TESTS=OFF"
+                   "-DSIMDUTF_TOOLS=OFF" "-DSIMDUTF_BENCHMARKS=OFF"
+                   "-DSIMDUTF_CXX_STANDARD=20")))))
+
+(define vte/hurd
+  (package
+    (inherit vte)
+    (name "vte-with-gtk+3")
+    (arguments
+     (list #:tests? #f
+           #:configure-flags
+           #~(list "-Dgtk3=true" "-Dgtk4=false" "-Dgir=false" "-Dvapi=false"
+                   "-Dicu=false" "-D_systemd=false")
+           #:phases
+           #~(modify-phases %standard-phases
+               (add-after 'unpack 'undefine-ED
+                 (lambda _
+                   ;; ED is an error code on the Hurd, and "erase in display"
+                   ;; here.
+                   (substitute* "src/vteinternal.hh"
+                     (("^#define _VTE_CMD_HANDLER\\(" all)
+                      (string-append "#undef ED\n" all)))))
+               (add-after 'unpack 'carry-on-without-owning-the-terminal
+                 (lambda _
+                   ;; On the Hurd, grantpt changes the owner of the terminal
+                   ;; and unlockpt revokes access to it.  Only root may do
+                   ;; that to the terminals Guix creates.  They are open to
+                   ;; all users, so do without; xterm does the same.
+                   (substitute* "src/pty.cc"
+                     (("(grantpt|unlockpt)\\(fd\\.get\\(\\)\\) != 0" all)
+                      (string-append all " && errno != EPERM"))))))))
+    (native-inputs
+     (list pkg-config gettext-minimal `(,glib "bin") gperf python libxml2))
+    (inputs (list fast-float/hurd lz4 simdutf/hurd))
+    (propagated-inputs (list gnutls gtk+/hurd pcre2))))
+
+(define gnome-terminal/hurd
+  (package
+    (inherit gnome-terminal)
+    (arguments
+     (list #:tests? #f
+           #:glib-or-gtk? #t
+           #:configure-flags
+           #~(list "-Ddocs=false" "-Dnautilus_extension=false"
+                   "-Dsearch_provider=false")
+           #:phases
+           #~(modify-phases %standard-phases
+               (add-before 'install 'disable-gtk-update-icon-cache
+                 (lambda _
+                   (setenv "DESTDIR" "/"))))))
+    (native-inputs
+     (list desktop-file-utils gettext-minimal `(,glib "bin") itstool libxml2
+           libxslt pkg-config python))
+    (propagated-inputs '())
+    (inputs
+     (list bash-minimal gsettings-desktop-schemas/hurd gtk+/hurd
+           `(,util-linux "lib") vte/hurd))))
+
+;; Metacity and GNOME Terminal.  Closing the last terminal ends the session.
+(define metacity-session-inside-dbus
+  (program-file
+   "hurd-session-metacity-inside-dbus"
+   #~(begin
+       (when (zero? (primitive-fork))
+         (dynamic-wind
+           (const #t)
+           (lambda ()
+             (execl #$(file-append metacity/hurd "/bin/metacity") "metacity"))
+           (lambda () (primitive-_exit 127))))
+       ;; GNOME Terminal gives up on its server after 25 seconds, which a slow
+       ;; machine may need the first time, so try a few times.  Its exit status
+       ;; is that of the shell and doesn't say whether it worked; the file does.
+       ;; Xterm needs neither GTK nor D-Bus: when those have a problem, it
+       ;; leaves something to look into it with.
+       (define mark (string-append (getenv "HOME") "/.start-desktop-ok"))
+       (define (terminal)
+         (false-if-exception (delete-file mark))
+         (system* #$(file-append gnome-terminal/hurd "/bin/gnome-terminal")
+                  "--wait" "--" "/bin/sh" "-c"
+                  ": > \"$HOME/.start-desktop-ok\"; exec \"$SHELL\" -l")
+         (file-exists? mark))
+       (or (terminal) (terminal) (terminal)
+           (execl #$(file-append xterm/hurd "/bin/xterm") "xterm" "-ls"
+                  "-fa" "Monospace" "-fs" "11"
+                  "-geometry" "100x30+60+60")))))
+
 (define hurd-session/metacity
   (program-file
    "hurd-session-metacity"
-   #~(let ((spawn (lambda (program . args)
-                    (when (zero? (primitive-fork))
-                      (dynamic-wind
-                        (const #t)
-                        (lambda () (apply execl program program args))
-                        (lambda () (primitive-_exit 127)))))))
+   #~(begin
        (setenv "XDG_DATA_DIRS"
-               (string-append #$gtk+/hurd "/share:"
+               (string-append #$gnome-terminal/hurd "/share:"
+                              #$gtk+/hurd "/share:"
                               #$gsettings-desktop-schemas/hurd "/share:"
                               #$metacity/hurd "/share:"
                               #$shared-mime-info "/share:"
@@ -208,6 +313,11 @@
        (setenv "GDK_BACKEND" "x11")
        (system* #$(file-append xsetroot "/bin/xsetroot")
                 "-solid" "#3465a4" "-cursor_name" "left_ptr")
-       (spawn #$(file-append metacity/hurd "/bin/metacity"))
-       (execl #$(file-append xterm/hurd "/bin/xterm") "xterm" "-ls"
-              "-fa" "Monospace" "-fs" "11" "-geometry" "100x30+60+60"))))
+       (execl #$(file-append dbus "/bin/dbus-run-session")
+              "dbus-run-session"
+              (string-append "--dbus-daemon="
+                             #$(file-append dbus "/bin/dbus-daemon"))
+              (string-append "--config-file="
+                             #$(file-append dbus
+                                            "/share/dbus-1/session.conf"))
+              "--" #$metacity-session-inside-dbus))))

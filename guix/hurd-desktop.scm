@@ -72,7 +72,14 @@
               "--disable-config-udev" "--disable-config-hal"
               "--disable-systemd-logind" "--disable-suid-wrapper"
               "--disable-xselinux" "--disable-unit-tests"
-              "--disable-docs" "--disable-devel-docs")))
+              "--disable-docs" "--disable-devel-docs")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'configure 'leave-/var-alone
+            (lambda _
+              ;; Installing would create /var/log, outside the store.
+              (substitute* "hw/xfree86/Makefile.in"
+                (("\\$\\(MKDIR_P\\).*logdir.*") "true\n")))))))
     (synopsis "Xorg server for GNU/Hurd, without 3D acceleration")))
 
 (define-syntax-rule (with-xorg-server/hurd p)
@@ -241,12 +248,13 @@ map the framebuffer, and the session as an ordinary user."
            (or (false-if-exception (getpwnam user))
                (die "No such user: ~a" user)))
          (define (user-groups name gid)
-           ;; NAME's supplementary groups, as a vector of IDs.
+           ;; NAME's groups, as a vector of IDs, starting with GID.
            (setgrent)
            (let loop ((ids (list gid)))
              (match (getgrent)
-               (#f (endgrent) (list->vector ids))
-               (group (loop (if (member name (group:mem group))
+               (#f (endgrent) (list->vector (reverse ids)))
+               (group (loop (if (and (member name (group:mem group))
+                                     (not (= gid (group:gid group))))
                                 (cons (group:gid group) ids)
                                 ids))))))
          (define home (passwd:dir pw))
@@ -318,8 +326,10 @@ map the framebuffer, and the session as an ordinary user."
          (define session
            (spawn*
             (lambda ()
-              (setgroups (user-groups user (passwd:gid pw)))
+              ;; On the Hurd the effective group is simply the first one, and
+              ;; setgid replaces it, so this must come before setgroups.
               (setgid (passwd:gid pw))
+              (setgroups (user-groups user (passwd:gid pw)))
               (setuid (passwd:uid pw))
               (chdir home)
               (redirect (string-append home "/.start-desktop.log"))
