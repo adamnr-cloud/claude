@@ -1,0 +1,28 @@
+.TH HURDFB 4 "xf86-video-hurdfb" "X Version 11"
+.SH NAME
+hurdfb \- video driver for the framebuffer set up by the boot loader on GNU/Hurd
+.SH SYNOPSIS
+.nf
+.B "Section \*qDevice\*q"
+.BI "  Identifier \*q" devname \*q
+.B  "  Driver \*qhurdfb\*q"
+.B EndSection
+.fi
+.SH DESCRIPTION
+.B hurdfb
+draws on the linear framebuffer that GRUB hands to GNU Mach, for example the
+one coreboot or Libreboot sets up.  It needs neither a video BIOS nor a kernel
+graphics driver.  The resolution is the one the boot loader left; it cannot be
+changed.  16, 24 and 32 bits per pixel are supported.  There is no hardware
+acceleration.
+.SH OPTIONS
+.TP
+.BI "Option \*qMemory\*q \*q" path \*q
+What to map the framebuffer from.  Default: /dev/mem.
+.TP
+.BI "Option \*qMbInfo\*q \*q" path \*q
+Read the multiboot information from this file instead of from GNU Mach's
+.B mbinfo
+device.  For testing.
+.SH "SEE ALSO"
+Xorg(1), xorg.conf(5)
