@@ -7,7 +7,8 @@
 # information another file, laid out as GRUB does.  COMMAND runs as an X
 # client; after WAIT seconds (default 4) the raw framebuffer memory, not X's
 # idea of the screen, is saved as OUT.png.  WIDTH, HEIGHT, PITCH and BPP
-# default to a ThinkPad X230 panel under Libreboot.  Run as root.
+# default to a ThinkPad X230 panel under Libreboot.  Run as root.  With QUIT=1,
+# X is stopped before the picture is taken.
 set -eu
 drv=$(realpath "$1"); out=$(realpath "$2"); shift 2
 export WIDTH=${WIDTH:-1366} HEIGHT=${HEIGHT:-768} BPP=${BPP:-32}
@@ -61,6 +62,7 @@ if ! kill -0 $xpid 2>/dev/null; then tail -40 "$dir/log"; cat "$dir/stderr"; exi
 if [ $# -gt 0 ]; then DISPLAY=":$display" "$@" & client=$!; fi
 sleep "${WAIT:-4}"
 grep -E "hurdfb|\(EE\)" "$dir/log" || true
+[ -n "${QUIT:-}" ] && { kill $xpid; wait $xpid || true; }
 python3 -I - "$dir/mem" "$out" <<'P'
 import os, sys
 from PIL import Image

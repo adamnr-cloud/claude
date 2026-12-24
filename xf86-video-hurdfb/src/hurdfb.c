@@ -191,6 +191,10 @@ hurdfb_close_screen (ScreenPtr screen)
   HurdfbPtr p = HURDFB (scrn);
 
   shadowRemove (screen, screen->GetScreenPixmap (screen));
+  /* The Hurd console only redraws its own text area when it gets the screen
+     back, so don't leave our picture around it.  */
+  if (p->fb)
+    memset (p->fb, 0, (size_t) p->info.pitch * p->info.height);
   hurdfb_unmap (scrn);
   free (p->shadow);
   p->shadow = NULL;
