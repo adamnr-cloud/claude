@@ -203,12 +203,12 @@ the example).
 Tested by building the example with `guix system init` into a disk with the
 Hurd on its fourth partition, and booting it in QEMU, without KVM, on a
 1366x768 framebuffer with no text mode: login, `sudo start-desktop` as an
-ordinary user, typing with the UK layout, moving windows, closing the session,
-the return to the console, and `halt`. The packages build in Guix's isolated
-build environment.
+ordinary user, typing with the UK layout, moving windows, closing the session or
+Ctrl-Alt-Backspace, the return to the console, and `halt`. Built with Guix
+`e2115d6` (24 December 2026).
 
 Not tested: the ThinkPad, its TrackPoint and touchpad (they need to act as a
-PS/2 mouse), Ctrl-Alt-Backspace, and speed on real hardware.
+PS/2 mouse), and speed on real hardware.
 
 Known limits:
 
