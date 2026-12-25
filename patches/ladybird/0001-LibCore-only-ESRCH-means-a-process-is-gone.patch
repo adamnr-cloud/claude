@@ -1,0 +1,13 @@
+diff --git a/Userland/Libraries/LibCore/Process.cpp b/Userland/Libraries/LibCore/Process.cpp
+index bf0e1bbe..28ff522e 100644
+--- a/Userland/Libraries/LibCore/Process.cpp
++++ b/Userland/Libraries/LibCore/Process.cpp
+@@ -406,7 +406,7 @@ ErrorOr<Optional<pid_t>> IPCProcess::get_process_pid(StringView process_name, St
+         TRY(System::unlink(pid_path));
+         return OptionalNone {};
+     }
+-    if (kill(*pid, 0) < 0) {
++    if (kill(*pid, 0) < 0 && errno == ESRCH) {
+         warnln("{} PID file '{}' exists with PID {}, but process cannot be found", process_name, pid_path, *pid);
+         TRY(System::unlink(pid_path));
+         return OptionalNone {};
