@@ -88,6 +88,9 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
 5. **console: Give wide characters two cells without the C.UTF-8 locale.** Guix
    doesn't install that locale when it cross-compiles glibc, so the console
    took every character to be one cell wide and cut wide ones in half.
+6. **rumpnet: Don't lose packets that arrive together.** On x86_64 the network
+   driver server dropped every packet but the first when several arrived at
+   once, so downloads crawled. Upstream Hurd still has this bug.
 
 ## Using it on Guix
 
@@ -220,6 +223,42 @@ Known limits:
   patched to do without, as xterm does. Other users of the machine can then
   access them.
 
+## Wired networking
+
+`guix/hurd-network.scm` sets up a wired Intel card by DHCP:
+
+```scheme
+(service hurd-network-service-type)
+```
+
+Guix's usual `/dev/eth0` uses netdde, whose Linux 2.6 drivers don't know the
+ThinkPad X230's Intel 82579LM (`8086:1502`). This service uses the Hurd's
+rumpnet instead: NetBSD's `wm` driver, which lists that card.
+
+The usual DHCP clients don't support the Hurd, so `hurd-dhcp/hurd-dhcp.c` is a
+small one. It gets an address, writes `/etc/resolv.conf`, starts pfinet and
+renews the lease. It logs to `/var/log/hurd-dhcp.log`, and the driver logs to
+`/var/log/messages`. Booting doesn't wait for it, and the cable can be
+plugged in later.
+
+For a static address, leave the service out and run as root:
+
+```sh
+settrans -c /dev/rumpnet /hurd/rumpnet
+settrans -c /dev/wm0 /hurd/devnode -M /dev/rumpnet wm0
+settrans -cfga /servers/socket/2 /hurd/pfinet -i /dev/wm0 \
+  -a 192.168.1.50 -g 192.168.1.1 -m 255.255.255.0
+```
+
+Tested in QEMU with an Intel 82574L, which uses the same driver: booting with
+the cable in, unplugged and with no card; plugging in later; renewing and
+losing a lease; DNS; HTTPS through a proxy; 20 MB down and 4 MB up with
+matching checksums; the desktop; and `halt`.
+
+Not tested: the 82579LM itself (QEMU can't emulate it), and unplugging then
+moving to a different network, which is only noticed when the lease is renewed.
+There is no IPv6, no Wi-Fi, and only cards that `wm` supports work.
+
 ## What was verified, and what was not
 
 This section is about the console; for the desktop, see above.
@@ -279,10 +318,12 @@ Not verified:
   video preference.
 - `tests/upstream-review.sh [DIR]` clones gnumach, hurd and rumpkernel and
   lists upstream changes since the versions Guix packages, by area.
+- `tests/hurd-dhcp-parser.sh` checks the DHCP client's packet parser on Linux,
+  including two million damaged packets under AddressSanitizer.
 - `tests/mkfont.py` regenerates `kd_fb_font.h` from `unifont.otf`.
 
 ## Upstream
 
 The patches are written to be sent to `bug-hurd@gnu.org` as they are
 (`git send-email patches/gnumach/*.patch`, and likewise for the hurd series).
-gnumach 0001 and hurd 0001 fix real bugs whether or not the rest goes in.
+gnumach 0001 and hurd 0001 and 0006 fix real bugs whether or not the rest goes in.

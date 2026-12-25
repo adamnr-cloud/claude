@@ -1,14 +1,16 @@
-;; hurd-config-debug.scm plus X11 and GNOME's window manager, Metacity.
-;; Log in on the Hurd console, then run: sudo start-desktop
+;; hurd-config-debug.scm plus X11, GNOME's window manager, Metacity, and wired
+;; networking.  Log in on the Hurd console, then run: sudo start-desktop
 
 (use-modules (gnu) (gnu system hurd)
              (gnu bootloader)
              (gnu bootloader grub)
              (hurd-fb)
              (hurd-desktop)
-             (hurd-gnome))
+             (hurd-gnome)
+             (hurd-network))
 
 (use-service-modules networking)
+(use-package-modules curl nss)
 
 (operating-system-with-x11
  (operating-system-with-fb-console
@@ -38,7 +40,7 @@
                   (supplementary-groups '("wheel")))
                  %base-user-accounts))
 
-    (packages %base-packages/hurd)
+    (packages (cons* curl nss-certs %base-packages/hurd))
 
     (services
       (cons* (service mach-console-getty-service-type)
@@ -48,6 +50,8 @@
 export LANG=\"${LANG:-en_GB.utf8}\"\n")))
              (service static-networking-service-type
                       (list %loopback-static-networking))
+             ;; Wired Ethernet, by DHCP.  Progress: /var/log/hurd-dhcp.log
+             (service hurd-network-service-type)
              %base-services/hurd)))
   #:gnumach gnumach/fb-upstream)
  ;; The console's layout is not affected by this.

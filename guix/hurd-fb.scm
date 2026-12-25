@@ -136,7 +136,9 @@
           (local-file
            "../patches/hurd/0004-console-client-Draw-the-GNU-head-and-wide-characters.patch")
           (local-file
-           "../patches/hurd/0005-console-Give-wide-characters-two-cells-without-the-C.patch"))))))))
+           "../patches/hurd/0005-console-Give-wide-characters-two-cells-without-the-C.patch")
+          (local-file
+           "../patches/hurd/0006-rumpnet-Don-t-lose-packets-that-arrive-together.patch"))))))))
 
 (define mach-console-getty-service-type
   ;; Guix's own gettys all wait for the Hurd console client, so when that
