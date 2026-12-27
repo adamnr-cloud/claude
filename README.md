@@ -91,6 +91,10 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
 6. **rumpnet: Don't lose packets that arrive together.** On x86_64 the network
    driver server dropped every packet but the first when several arrived at
    once, so downloads crawled. Upstream Hurd still has this bug.
+7. **rumpnet: Don't let a stuck interrupt line stop the system.** When a device
+   without a driver holds the network card's shared interrupt line, the system
+   hung as soon as rumpnet found the card. Now the line is checked at intervals
+   and `irqhelp: irq N never goes quiet` is logged. No fix found upstream.
 
 ## Using it on Guix
 
@@ -241,6 +245,12 @@ renews the lease. It logs to `/var/log/hurd-dhcp.log`, and the driver logs to
 `/var/log/messages`. Booting doesn't wait for it, and the cable can be
 plugged in later.
 
+The first version stopped the X230 from booting right after finding the card.
+`examples/hurd-config-desktop.scm` therefore no longer starts it at boot
+(`(auto-start? #f)`); run `sudo herd start networking`. A stuck shared interrupt
+gives the same hang in QEMU, and patch 7 fixes that, but whether that is the
+X230's problem is not confirmed.
+
 For a static address, leave the service out and run as root:
 
 ```sh
@@ -255,7 +265,8 @@ the cable in, unplugged and with no card; plugging in later; renewing and
 losing a lease; DNS; HTTPS through a proxy; 20 MB down and 4 MB up with
 matching checksums; the desktop; and `halt`.
 
-Not tested: the 82579LM itself (QEMU can't emulate it), and unplugging then
+On the X230, the driver finds the 82579LM and its PHY. Not tested: whether it
+carries traffic (QEMU can't emulate that card), and unplugging then
 moving to a different network, which is only noticed when the lease is renewed.
 There is no IPv6, no Wi-Fi, and only cards that `wm` supports work.
 

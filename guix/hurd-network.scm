@@ -58,7 +58,10 @@ keeps running to renew the lease.")
   ;; NetBSD's name for the card.  The Hurd version used here only has wm,
   ;; for Intel cards.
   (interface hurd-network-configuration-interface
-             (default "wm0")))
+             (default "wm0"))
+  ;; Whether to start at boot.  If not, use 'herd start networking'.
+  (auto-start? hurd-network-configuration-auto-start? ;Boolean
+               (default #t)))
 
 (define (hurd-network-activation config)
   ;; Guix only makes nodes for netdde.  These start their servers on demand.
@@ -79,6 +82,7 @@ keeps running to renew the lease.")
            (documentation "Get an address by DHCP and run the TCP/IP server.")
            (provision '(networking))
            (requirement '(user-processes))
+           (auto-start? (hurd-network-configuration-auto-start? config))
            (start #~(make-forkexec-constructor
                      (list #$(file-append
                               (hurd-network-configuration-client config)

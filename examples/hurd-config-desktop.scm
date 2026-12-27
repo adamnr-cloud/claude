@@ -51,7 +51,11 @@ export LANG=\"${LANG:-en_GB.utf8}\"\n")))
              (service static-networking-service-type
                       (list %loopback-static-networking))
              ;; Wired Ethernet, by DHCP.  Progress: /var/log/hurd-dhcp.log
-             (service hurd-network-service-type)
+             ;; Not started at boot until it's known to work on the X230:
+             ;; run 'sudo herd start networking'.
+             (service hurd-network-service-type
+                      (hurd-network-configuration
+                       (auto-start? #f)))
              %base-services/hurd)))
   #:gnumach gnumach/fb-upstream)
  ;; The console's layout is not affected by this.
