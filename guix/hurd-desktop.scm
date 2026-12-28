@@ -20,6 +20,8 @@
   #:use-module (gnu packages compression)
   #:use-module (gnu packages pkg-config)
   #:use-module (gnu packages xdisorg)
+  #:use-module (gnu packages fonts)
+  #:use-module (gnu packages fontutils)
   #:use-module (gnu packages xorg)
   #:use-module (gnu services)
   #:use-module (gnu services hurd)
@@ -299,6 +301,20 @@ map the framebuffer, and the session as an ordinary user."
            (let ((port (open file (logior O_CREAT O_TRUNC O_WRONLY) #o600)))
              (dup2 (fileno port) 1)
              (dup2 (fileno port) 2)))
+
+         ;; Look through the fonts once, rather than in every program at the
+         ;; same time.  That takes long enough on a slow machine for GNOME
+         ;; Terminal to give up waiting for its server.
+         (let ((fonts #$(file-append font-adwaita "/share/fonts"))
+               (stamp "/var/cache/fontconfig/start-desktop"))
+           (unless (equal? fonts
+                           (false-if-exception
+                            (call-with-input-file stamp read)))
+             (format #t "Preparing the fonts, once after an update...~%")
+             (when (zero? (system* #$(file-append fontconfig "/bin/fc-cache")
+                                   fonts))
+               (call-with-output-file stamp
+                 (lambda (port) (write fonts port))))))
 
          (false-if-exception (delete-file socket))
          (define x-server

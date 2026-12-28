@@ -7,6 +7,8 @@
 
 (define-module (hurd-gnome)
   #:use-module (guix packages)
+  #:use-module ((guix licenses) #:prefix license:)
+  #:use-module (guix build-system gnu)
   #:use-module (guix gexp)
   #:use-module (guix utils)
   #:use-module (guix download)
@@ -15,6 +17,7 @@
   #:use-module (gnu packages c)
   #:use-module (gnu packages compression)
   #:use-module (gnu packages cpp)
+  #:use-module (gnu packages fonts)
   #:use-module (gnu packages fontutils)
   #:use-module (gnu packages freedesktop)
   #:use-module (gnu packages fribidi)
@@ -26,6 +29,8 @@
   #:use-module (gnu packages gl)
   #:use-module (gnu packages glib)
   #:use-module (gnu packages gnome)
+  #:use-module (gnu packages image)
+  #:use-module (gnu packages imagemagick)
   #:use-module (gnu packages gtk)
   #:use-module (gnu packages base)
   #:use-module (gnu packages autotools)
@@ -43,6 +48,7 @@
             metacity/hurd
             vte/hurd
             gnome-terminal/hurd
+            hurd-topbar
             hurd-session/metacity))
 
 ;; Ghostscript and Spectre are for cairo's tests; libpaper, which they need,
@@ -116,13 +122,9 @@
      (list #:configure-flags #~(list "-Dintrospection=false")
            #:phases
            #~(modify-phases %standard-phases
-               (add-after 'unpack 'patch-schemas
-                 (lambda _
-                   ;; There are no GNOME backgrounds or fonts to refer to.
-                   (substitute* (find-files "schemas"
-                                            "\\.gschema\\.xml\\.in$")
-                     (("'Adwaita Mono 11'") "'Monospace 11'")
-                     (("'Adwaita Sans 11'") "'Sans 11'")))))))
+               ;; This one refers to gnome-backgrounds; hurd-topbar has its own
+               ;; copy of the default background.
+               (delete 'patch-schemas))))
     (inputs (list glib))
     (native-inputs
      (list gettext-minimal `(,glib "bin") pkg-config python))))
@@ -269,17 +271,96 @@
      (list bash-minimal gsettings-desktop-schemas/hurd gtk+/hurd
            `(,util-linux "lib") vte/hurd))))
 
-;; Metacity and GNOME Terminal.  Closing the last terminal ends the session.
+;; GNOME's default background, for light and dark.  Neither GdkPixbuf here nor
+;; a laptop screen has a use for the original, a JPEG XL file of 4096x4096.
+(define gnome-background
+  (computed-file
+   "gnome-background"
+   (with-imported-modules '((guix build utils))
+     #~(begin
+         (use-modules (guix build utils))
+         (mkdir #$output)
+         (for-each
+          (lambda (name)
+            (invoke #+(file-append libjxl "/bin/djxl")
+                    (string-append #+gnome-backgrounds
+                                   "/share/backgrounds/gnome/" name ".jxl")
+                    "image.ppm")
+            (invoke #+(file-append imagemagick "/bin/convert") "image.ppm"
+                    ;; Cut to the X230's screen, so that there is nothing left
+                    ;; to do there; other sizes are scaled.
+                    "-resize" "1366x768^" "-gravity" "center"
+                    "-extent" "1366x768" "-quality" "95"
+                    (string-append #$output "/" name ".jpg")))
+          '("adwaita-l" "adwaita-d"))))))
+
+;; Only the cursors: the icons are SVG, which nothing here can read.
+(define adwaita-cursors
+  (computed-file
+   "adwaita-cursors"
+   (with-imported-modules '((guix build utils))
+     #~(begin
+         (use-modules (guix build utils))
+         (copy-recursively
+          (string-append #+adwaita-icon-theme "/share/icons/Adwaita/cursors")
+          (string-append #$output "/Adwaita/cursors"))))))
+
+(define hurd-topbar
+  (package
+    (name "hurd-topbar")
+    (version "0.1.0")
+    (source (local-file "../hurd-topbar" "hurd-topbar-checkout"
+                        #:recursive? #t))
+    (build-system gnu-build-system)
+    (arguments
+     (list #:tests? #f
+           #:phases
+           #~(modify-phases %standard-phases
+               (delete 'configure)
+               (replace 'build
+                 (lambda _
+                   (invoke #$(string-append "sh") "-c"
+                           (string-append
+                            #$(cc-for-target) " -O2 -g -Wall"
+                            " -DDEFAULT_BACKGROUND='\""
+                            #$gnome-background "/adwaita-l.jpg\"'"
+                            " -DDEFAULT_BACKGROUND_DARK='\""
+                            #$gnome-background "/adwaita-d.jpg\"'"
+                            " -o hurd-topbar hurd-topbar.c"
+                            " $(" #$(pkg-config-for-target)
+                            " --cflags --libs"
+                            " gtk+-3.0 gio-unix-2.0 x11)"))))
+               (replace 'install
+                 (lambda _
+                   (install-file "hurd-topbar"
+                                 (string-append #$output "/bin")))))))
+    (inputs (list gtk+/hurd libx11))
+    (native-inputs (list pkg-config))
+    (home-page "https://www.gnu.org/software/hurd/")
+    (synopsis "Top bar and wallpaper like GNOME Shell's")
+    (description
+     "This program shows a bar with a menu of applications and a clock, and
+sets the wallpaper.  It follows GNOME's settings, and stands in for GNOME
+Shell, which doesn't run on the Hurd.")
+    (license license:gpl3+)))
+
+;; Metacity, the top bar and GNOME Terminal.  The session ends with "Log Out"
+;; or, if the bar isn't running, when the terminal is closed.
 (define metacity-session-inside-dbus
   (program-file
    "hurd-session-metacity-inside-dbus"
    #~(begin
-       (when (zero? (primitive-fork))
-         (dynamic-wind
-           (const #t)
-           (lambda ()
-             (execl #$(file-append metacity/hurd "/bin/metacity") "metacity"))
-           (lambda () (primitive-_exit 127))))
+       (use-modules (ice-9 match))
+       (define (start program name)
+         (match (primitive-fork)
+           (0 (dynamic-wind
+                (const #t)
+                (lambda () (execl program name))
+                (lambda () (primitive-_exit 127))))
+           (pid pid)))
+       (start #$(file-append metacity/hurd "/bin/metacity") "metacity")
+       (define bar
+         (start #$(file-append hurd-topbar "/bin/hurd-topbar") "hurd-topbar"))
        ;; GNOME Terminal gives up on its server after 25 seconds, which a slow
        ;; machine may need the first time, so try a few times.  Its exit status
        ;; is that of the shell and doesn't say whether it worked; the file does.
@@ -293,9 +374,11 @@
                   ": > \"$HOME/.start-desktop-ok\"; exec \"$SHELL\" -l")
          (file-exists? mark))
        (or (terminal) (terminal) (terminal)
-           (execl #$(file-append xterm/hurd "/bin/xterm") "xterm" "-ls"
-                  "-fa" "Monospace" "-fs" "11"
-                  "-geometry" "100x30+60+60")))))
+           (system* #$(file-append xterm/hurd "/bin/xterm") "-ls"
+                    "-fa" "Monospace" "-fs" "11"
+                    "-geometry" "100x30+60+60"))
+       ;; This returns at once if the bar has stopped already.
+       (false-if-exception (waitpid bar)))))
 
 (define hurd-session/metacity
   (program-file
@@ -307,10 +390,28 @@
                               #$gsettings-desktop-schemas/hurd "/share:"
                               #$metacity/hurd "/share:"
                               #$shared-mime-info "/share:"
+                              ;; Fontconfig looks for fonts here as well.
+                              #$font-adwaita "/share:"
                               "/run/current-system/profile/share"))
        ;; Dconf isn't available; keep settings in ~/.config instead.
        (setenv "GSETTINGS_BACKEND" "keyfile")
        (setenv "GDK_BACKEND" "x11")
+       (setenv "XCURSOR_PATH" #$adwaita-cursors)
+       (setenv "XCURSOR_THEME" "Adwaita")
+       (setenv "XCURSOR_SIZE" "24")
+       ;; For the menu of applications.
+       (setenv "PATH"
+               (string-append (or (getenv "PATH") "") ":"
+                              #$gnome-terminal/hurd "/bin:"
+                              #$xterm/hurd "/bin"))
+       ;; "Log Out" ends this process, and start-desktop does the rest.
+       (setenv "HURD_SESSION_PID" (number->string (getpid)))
+       ;; Hand GNOME's settings to GTK, as gnome-settings-daemon would.
+       (let ((directory (string-append (getenv "HOME")
+                                       "/.cache/hurd-session")))
+         (system* #$(file-append hurd-topbar "/bin/hurd-topbar")
+                  "--write-settings" directory)
+         (setenv "XDG_CONFIG_DIRS" (string-append directory ":/etc/xdg")))
        ;; Window shadows double the work X does for each change on the screen,
        ;; all of it on the processor.
        (unless (getenv "META_COMPOSITOR")

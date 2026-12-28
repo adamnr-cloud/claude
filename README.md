@@ -223,9 +223,12 @@ mutter, gjs and gnome-shell: `wayland` fails to build there (no
 
 What runs here is the part of GNOME that only needs X11: Metacity, the window
 manager GNOME had before the Shell (GNOME Flashback still uses it), GTK 3 and
-GNOME Terminal. There is no panel, so programs are started from the terminal.
+GNOME Terminal. `hurd-topbar/` is a small program that stands in for the
+Shell's look: the black top bar, a menu of applications under "Activities",
+the clock, "Log Out" and the wallpaper. It has no overview, dock, search,
+notifications or quick settings.
 
-![Metacity on Guix GNU/Hurd](docs/10-guix-hurd-metacity.png)
+![The desktop on Guix GNU/Hurd](docs/12-guix-hurd-topbar.png)
 
 - `xf86-video-hurdfb/` is an Xorg video driver for the framebuffer that the
   boot loader hands to GNU Mach. Xorg had none that works here: `fbdev` needs
@@ -243,12 +246,29 @@ sudo start-desktop
 ```
 
 X runs as root, because it maps the framebuffer; the session runs as you.
-Leave by closing the terminal or with Ctrl-Alt-Backspace; the console comes
-back. The logs are `/var/log/Xorg.0.log`, `/var/log/Xorg.0.stderr` and
+Leave with "Log Out" under the power symbol, or with Ctrl-Alt-Backspace; the
+console comes back. Closing the terminal doesn't end the session. The first start after an update takes longer, because it prepares the fonts.
+The logs are `/var/log/Xorg.0.log`, `/var/log/Xorg.0.stderr` and
 `~/.start-desktop.log`. If GNOME Terminal can't start, xterm opens instead.
 
 Window shadows are off, because they double the work for the X server. To have
 them, run `sudo META_COMPOSITOR=xrender start-desktop`.
+
+### Taking over the look of GNOME on Linux
+
+The session starts out with GNOME's own defaults: the Adwaita theme, fonts,
+cursors and wallpaper. To copy your own settings from GNOME on Linux, mount the
+Hurd's partition there and run, as yourself:
+
+```sh
+bash examples/copy-gnome-settings.sh
+```
+
+It copies fonts, dark style, theme names, clock format, wallpaper, window
+buttons and shortcuts, and GNOME Terminal's profiles, and nothing else. An
+existing settings file on the Hurd is kept as `keyfile.old`. Themes, icons and
+fonts that aren't GNOME's own must be installed on the Hurd as well, and GNOME
+Shell extensions can't work. The wallpaper is cut to 1366x768.
 
 The keyboard layout is the `#:keyboard-layout` in the configuration (`"gb"` in
 the example).
@@ -256,7 +276,7 @@ the example).
 Tested by building the example with `guix system init` into a disk with the
 Hurd on its fourth partition, and booting it in QEMU, without KVM, on a
 1366x768 framebuffer with no text mode: login, `sudo start-desktop` as an
-ordinary user, typing with the UK layout, moving windows, closing the session or
+ordinary user, typing with the UK layout, moving windows, the menus, "Log Out" or
 Ctrl-Alt-Backspace, the return to the console, and `halt`. Built with Guix
 `e2115d6` (24 December 2026).
 
@@ -269,6 +289,10 @@ stays until something changes there.
 
 Known limits:
 
+- No LibreWolf or other Firefox: Firefox's build system doesn't accept GNU as
+  a kernel, and on 28 December 2026 Debian's hurd-amd64 port had no Firefox
+  package either. It does have WebKitGTK, luakit, surf and Dillo; none of them
+  has been tried here.
 - No 3D, no video modes other than the boot loader's, no sound.
 - Settings changes are saved, but running programs don't notice them: GLib has
   no file monitor on the Hurd.
@@ -385,6 +409,21 @@ Not verified:
 
 ## Upstream
 
-The patches are written to be sent to `bug-hurd@gnu.org` as they are
-(`git send-email patches/gnumach/*.patch`, and likewise for the hurd series).
-gnumach 0001 and hurd 0001, 0006 and 0009 fix real bugs whether or not the rest goes in.
+**Don't send these patches to the GNU projects as they are.** They were written
+with an AI, and GNU Mach's and the Hurd's maintainers said on bug-hurd on 27
+December 2026 that GNU doesn't accept such code, for copyright reasons. A
+description of the bug can still be reported. gnumach 0001 and hurd 0001, 0006
+and 0009 fix real bugs whether or not the rest goes in.
+
+Looked at on 28 December 2026 and left out:
+
+- *Increase libpipe/pq performance*, a patch on bug-hurd that would speed up
+  pipes and local sockets, which X uses. It wasn't accepted. As posted
+  (second version) it returns old memory contents as data after some writes.
+  With that corrected it passes a randomised test on Linux, where it isn't
+  faster for writes of up to 200 bytes, but the system here doesn't boot with
+  it: "error in signal delivery thread" without end. The same system without
+  it boots.
+- An Intel graphics driver for the Hurd (pull request 88 of the unofficial
+  `hurdkit/hurd`): unreviewed, and only sets up the display, without
+  acceleration.
