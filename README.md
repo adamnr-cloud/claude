@@ -289,10 +289,9 @@ stays until something changes there.
 
 Known limits:
 
-- No LibreWolf or other Firefox: Firefox's build system doesn't accept GNU as
-  a kernel, and on 28 December 2026 Debian's hurd-amd64 port had no Firefox
-  package either. It does have WebKitGTK, luakit, surf and Dillo; none of them
-  has been tried here.
+- LibreWolf 162 runs, but without a sandbox, sound or video calls, and it has
+  only been tested in QEMU. It isn't in the default configuration, because it
+  takes hours to build. See `docs/librewolf.md`.
 - No 3D, no video modes other than the boot loader's, no sound.
 - Settings changes are saved, but running programs don't notice them: GLib has
   no file monitor on the Hurd.

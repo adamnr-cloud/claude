@@ -4,6 +4,8 @@
 #
 # Usage: sudo bash /home/adam/guix-backup/build-hurd64.sh
 #
+# To use another config: sudo HURD_CONFIG=/path/to/config.scm bash ...
+#
 # What it does:
 #   1. Back up configs to ~/guix-backup/backups/
 #   2. guix system init --target=x86_64-pc-gnu hurd-config.scm /hurd
@@ -21,7 +23,7 @@
 
 set -euo pipefail
 
-HURD_CONFIG="/home/adam/guix-backup/hurd-config.scm"
+HURD_CONFIG="${HURD_CONFIG:-/home/adam/guix-backup/hurd-config.scm}"
 SYS_CONFIG="/home/adam/guix-backup/sys-config2.scm"
 HURD_FB_MODULES="/home/adam/hurd-fb/guix"
 HURD_MOUNT="/hurd"
