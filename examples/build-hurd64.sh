@@ -4,6 +4,8 @@
 #
 # Usage: sudo bash /home/adam/guix-backup/build-hurd64.sh
 #
+# To use another config: sudo HURD_CONFIG=/path/to/config.scm bash ...
+#
 # What it does:
 #   1. Back up configs to ~/guix-backup/backups/
 #   2. guix system init --target=x86_64-pc-gnu hurd-config.scm /hurd
@@ -11,8 +13,8 @@
 #        and installs it to /hurd.  --no-bootloader leaves the MBR alone,
 #        but also skips writing /hurd/boot/grub/grub.cfg, so the grub.cfg
 #        it built is copied there explicitly.
-#   3. guix system reconfigure sys-config.scm
-#        Regenerates the Linux GRUB menu.  sys-config.scm reads
+#   3. guix system reconfigure sys-config2.scm
+#        Regenerates the Linux GRUB menu.  sys-config2.scm reads
 #        /hurd/boot/grub/grub.cfg to inject the Hurd menu entries.
 #
 # Substitutes: ensure https://bordeaux.guix.gnu.org is authorised in
@@ -21,8 +23,8 @@
 
 set -euo pipefail
 
-HURD_CONFIG="/home/adam/guix-backup/hurd-config.scm"
-SYS_CONFIG="/home/adam/guix-backup/sys-config.scm"
+HURD_CONFIG="${HURD_CONFIG:-/home/adam/guix-backup/hurd-config.scm}"
+SYS_CONFIG="/home/adam/guix-backup/sys-config2.scm"
 HURD_FB_MODULES="/home/adam/hurd-fb/guix"
 HURD_MOUNT="/hurd"
 HURD_DEVICE="/dev/sda4"
@@ -59,7 +61,7 @@ guix system init \
   "${HURD_MOUNT}" 2>&1 | tee "${INIT_LOG}"
 
 # --no-bootloader also skips writing ${HURD_MOUNT}/boot/grub/grub.cfg,
-# which sys-config.scm reads.  Install the grub.cfg that init just built.
+# which sys-config2.scm reads.  Install the grub.cfg that init just built.
 NEW_GRUB_CFG=$(grep -o '/gnu/store/[a-z0-9]*-grub\.cfg' "${INIT_LOG}" | tail -1 || true)
 [ -n "${NEW_GRUB_CFG}" ] || die "could not find the new grub.cfg in ${INIT_LOG}"
 mkdir -p "${HURD_MOUNT}/boot/grub"

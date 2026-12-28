@@ -1,0 +1,72 @@
+Build upstream Hurd with Guix's rumpkernel and GNU Mach headers.
+
+Guix's rumpkernel (and our -9) lacks the NVMe, Atheros and Realtek drivers
+that rumpdisk and rumpnet now link against, and its GNU Mach headers lack
+two BPF instructions.  Also enable the check for the kernel's own IDE
+driver, as Guix's hurd-rumpdisk-no-hd.patch does for the older version.
+
+diff --git a/libbpf/bpf_impl.c b/libbpf/bpf_impl.c
+index 05773f3d..cd4bf736 100644
+--- a/libbpf/bpf_impl.c
++++ b/libbpf/bpf_impl.c
+@@ -46,6 +46,14 @@
+ #include "queue.h"
+ #include "util.h"
+ 
++/* Missing from the headers of GNU Mach before late 2026.  */
++#ifndef BPF_MOD
++#define BPF_MOD 0x90
++#endif
++#ifndef BPF_XOR
++#define BPF_XOR 0xa0
++#endif
++
+ static struct net_hash_header filter_hash_header[N_NET_HASH];
+ 
+ /*
+diff --git a/rumpdisk/Makefile b/rumpdisk/Makefile
+index 7b5947b8..0d2de3de 100644
+--- a/rumpdisk/Makefile
++++ b/rumpdisk/Makefile
+@@ -16,7 +16,7 @@
+ #   Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ 
+ RUMPLIBS=rump rumpuser rumpdev rumpdev_disk rumpdev_pci rumpvfs
+-RUMPSATA=rumpdev_ahcisata rumpdev_piixide rumpdev_ata rumpdev_nvme rumpdev_ld_nvme rumpdev_ld
++RUMPSATA=rumpdev_ahcisata rumpdev_piixide rumpdev_ata
+ RUMPUSB=rumpdev_usb rumpdev_pci_usbhc rumpdev_umass rumpdev_scsipi
+ RUMPEXTRA=rumpdev_scsipi
+ 
+diff --git a/rumpdisk/block-rump.c b/rumpdisk/block-rump.c
+index 35fb00e9..798e6b42 100644
+--- a/rumpdisk/block-rump.c
++++ b/rumpdisk/block-rump.c
+@@ -191,7 +191,6 @@ rumpdisk_device_init (void)
+       disabled = 1;
+       return;
+     }
+-#if 0
+       if (! device_open (device_master, D_READ, "hd0", &device)
+        || ! device_open (device_master, D_READ, "hd1", &device)
+        || ! device_open (device_master, D_READ, "hd3", &device)
+@@ -204,7 +203,6 @@ rumpdisk_device_init (void)
+ 	  disabled = 1;
+ 	  return;
+ 	}
+-#endif
+ 
+       if (! device_open (device_master, D_READ, "sd0", &device)
+        || ! device_open (device_master, D_READ, "sd1", &device)
+diff --git a/rumpnet/Makefile b/rumpnet/Makefile
+index f9abec4c..579197e1 100644
+--- a/rumpnet/Makefile
++++ b/rumpnet/Makefile
+@@ -15,7 +15,7 @@
+ #   along with this program; if not, write to the Free Software
+ #   Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ 
+-RUMPLIBS=rump rumpuser rumpdev rumpdev_miiphy rumpdev_pci rumpvfs rumpdev_pci_if_alc rumpdev_pci_if_re_pci rumpdev_pci_if_wm rumpnet rumpnet_net rumpnet_netinet rumpnet_local rumpdev_bpf
++RUMPLIBS=rump rumpuser rumpdev rumpdev_miiphy rumpdev_pci rumpvfs rumpdev_pci_if_wm rumpnet rumpnet_net rumpnet_netinet rumpnet_local rumpdev_bpf
+ # If we have a configured tree, include the configuration so that we
+ # can conditionally build translators.
+ ifneq (,$(wildcard ../config.make))

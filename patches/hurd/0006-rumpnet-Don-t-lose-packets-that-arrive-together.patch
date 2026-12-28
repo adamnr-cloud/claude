@@ -1,0 +1,50 @@
+Subject: [PATCH] rumpnet: Don't lose packets that arrive together
+
+When several packets are waiting, one read from NetBSD's bpf returns them
+all, each padded to a multiple of sizeof (long).  receive_packets stepped
+through them with Mach's BPF_ALIGNMENT, which is sizeof (int).  On x86_64
+that is 4 bytes short after a full-sized TCP segment, so the next header was
+garbage and the rest of the buffer was dropped.  TCP downloads then ran at
+about 9 kB/s.
+
+Also go back to the start of the buffer when giving up on a fragment, as
+bpf_pkt is static.
+
+* rumpnet/net-rump.c (BPF_WORDALIGN): Rename to...
+(RUMP_BPF_WORDALIGN): ...this and use sizeof (long).
+(receive_packets): Use it.  Reset bpf_pkt before returning early.
+---
+diff --git a/rumpnet/net-rump.c b/rumpnet/net-rump.c
+index 659b0df4..ae8668e9 100644
+--- a/rumpnet/net-rump.c
++++ b/rumpnet/net-rump.c
+@@ -120,7 +120,10 @@ struct bpf_program {
+ #define SIZEOF_MTU		1500
+ #define SIZEOF_ETH_FRAME	(ETH_HLEN + SIZEOF_MTU)
+ 
+-#define BPF_WORDALIGN(x) (((x)+(BPF_ALIGNMENT-1))&~(BPF_ALIGNMENT-1))
++/* NetBSD's bpf pads each packet it returns to a multiple of sizeof (long).
++   Don't use BPF_ALIGNMENT: Mach's <device/bpf.h> has sizeof (int).  */
++#define RUMP_BPF_WORDALIGN(x) \
++  (((x) + (sizeof (long) - 1)) & ~(sizeof (long) - 1))
+ 
+ #define BPF_BUFSIZE	131072
+ 
+@@ -707,11 +710,15 @@ poll_again:
+       hdr = (struct ethhdr *)(bpf_pkt + bp->bh_hdrlen);
+       fragment = bp->bh_datalen - bp->bh_caplen;
+       pkt_length = bp->bh_caplen;
+-      buf_inc = BPF_WORDALIGN(pkt_length + bp->bh_hdrlen);
++      buf_inc = RUMP_BPF_WORDALIGN(pkt_length + bp->bh_hdrlen);
+       todo -= buf_inc;
+ 
+       if (fragment)
+-        return 0;
++        {
++          /* Start from the beginning of the buffer next time.  */
++          bpf_pkt = (uint8_t *)bpf_pkt_addr;
++          return 0;
++        }
+ 
+       if (!cmp_hwaddr(hdr->h_source, nd->hw_address))
+ 	{

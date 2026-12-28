@@ -1,0 +1,161 @@
+Subject: [PATCH] rumpnet: Don't let a stuck interrupt line stop the system
+
+PCI devices share interrupt lines.  When one without a driver keeps its line
+raised, each acknowledgement brings the next interrupt at once.  The interrupt
+thread runs at a high priority, so on one processor nothing else ran again and
+booting stopped after rumpnet found the card.
+
+Let a server set the highest interrupt rate it expects.  Its interrupt thread
+then keeps its normal priority and, above that rate, checks the line every few
+milliseconds instead.  The card still works that way, a little slower.
+
+* libirqhelp/irqhelp.h (irqhelp_max_rate): New variable.
+* libirqhelp/irqhelp.c (irqhelp_server_loop): Use it.
+(now_ms): New function.
+* rumpnet/main.c (main): Set irqhelp_max_rate.
+---
+diff --git a/libirqhelp/irqhelp.c b/libirqhelp/irqhelp.c
+index 5a563a19..2213d818 100644
+--- a/libirqhelp/irqhelp.c
++++ b/libirqhelp/irqhelp.c
+@@ -34,8 +34,16 @@
+ #include "acpi_U.h"
+ #include <mach.h>
+ #include <stdbool.h>
++#include <time.h>
+ 
+ #define IRQ_THREAD_PRIORITY	2
++
++/* How long to keep checking a stuck line at intervals before trying again
++   without, and the time between checks.  */
++#define STORM_MS		2000
++#define STORM_POLL_US		2000
++
++unsigned int irqhelp_max_rate = 0;
+ #define log_error(fmt...)	fprintf(stderr, "irqhelp: " fmt)
+ 
+ struct irq {
+@@ -55,6 +63,14 @@ static bool acpi_missing = false;
+ 
+ extern char *netfs_server_name __attribute__ ((weak));
+ 
++static uint64_t
++now_ms (void)
++{
++  struct timespec ts;
++  clock_gettime (CLOCK_MONOTONIC, &ts);
++  return (uint64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
+ static error_t
+ get_acpi(void)
+ {
+@@ -202,12 +218,55 @@ irqhelp_server_loop(void *arg)
+     goto fail;
+ 
+   thread_max_priority (mach_thread_self (), psetcntl, 0);
+-  err = thread_priority (mach_thread_self (), IRQ_THREAD_PRIORITY, 0);
+-  if (err)
+-    goto fail;
++  if (!irqhelp_max_rate)
++    {
++      err = thread_priority (mach_thread_self (), IRQ_THREAD_PRIORITY, 0);
++      if (err)
++	goto fail;
++    }
+ 
+   mach_port_deallocate (mach_task_self (), master_host);
+ 
++  /* See irqhelp_max_rate.  */
++  uint64_t count_start = now_ms (), storm_end = 0;
++  unsigned int count = 0;
++  bool storm = false, storm_reported = false;
++
++  void limit_rate (void)
++  {
++    if (storm)
++      {
++	usleep (STORM_POLL_US);
++	if (now_ms () < storm_end)
++	  return;
++	storm = false;
++	count = 0;
++	count_start = now_ms ();
++      }
++    else if (++count >= irqhelp_max_rate / 5)
++      {
++	uint64_t now = now_ms ();
++	/* This many in less than a fifth of a second is too many.  */
++	if (now - count_start < 200)
++	  {
++	    storm = true;
++	    storm_end = now + STORM_MS;
++	    if (!storm_reported)
++	      {
++		/* Print it like the drivers' messages, so that it is logged.  */
++		char message[128];
++		snprintf (message, sizeof message, "irqhelp: irq %d never goes "
++			  "quiet, probably because of another device; checking "
++			  "it at intervals\n", irq->gsi);
++		mach_print (message);
++	      }
++	    storm_reported = true;
++	  }
++	count = 0;
++	count_start = now;
++      }
++  }
++
+   int interrupt_demuxer (mach_msg_header_t *inp,
+ 			 mach_msg_header_t *outp)
+   {
+@@ -247,6 +306,8 @@ irqhelp_server_loop(void *arg)
+     if (!irq->shutdown)
+       {
+         irq->handler(irq->context);
++        if (irqhelp_max_rate)
++          limit_rate ();
+         device_intr_ack (irqdev, irq->port, MACH_MSG_TYPE_MAKE_SEND);
+       }
+     return 1;
+diff --git a/libirqhelp/irqhelp.h b/libirqhelp/irqhelp.h
+index 4ebbed8b..81842ccb 100644
+--- a/libirqhelp/irqhelp.h
++++ b/libirqhelp/irqhelp.h
+@@ -34,6 +34,13 @@ error_t irqhelp_init(void);
+    Returns a pointer to be used with other functions. */
+ struct irq * irqhelp_install_interrupt_handler(int gsi, int bus, int dev, int fun,
+ 					       void (*handler)(void *), void *context);
++/* If not zero, the most interrupts per second to expect.  When more arrive,
++   another device is probably holding a shared line that nobody handles; the
++   line then never goes quiet and serving it takes all the CPU time.  With a
++   limit, the server loop keeps its normal priority, and checks the line at
++   intervals while that goes on.  Set before starting the server loop.  */
++extern unsigned int irqhelp_max_rate;
++
+ /* Install as pthread */
+ void * irqhelp_server_loop(void *arg);
+ 
+diff --git a/rumpnet/main.c b/rumpnet/main.c
+index 4385048f..c2b1cb90 100644
+--- a/rumpnet/main.c
++++ b/rumpnet/main.c
+@@ -31,6 +31,7 @@
+ #include <mach/vm_param.h>
+ #include "libshouldbeinlibc/wire.h"
+ #include "libmachdev/machdev.h"
++#include "libirqhelp/irqhelp.h"
+ #include "net-rump.h"
+ 
+ mach_port_t bootstrap_resume_task = MACH_PORT_NULL;
+@@ -135,6 +136,10 @@ main (int argc, char **argv)
+   if (err)
+     error (1, err, "cannot lock all memory");
+ 
++  /* The network card may share its interrupt with a device that has no
++     driver.  wm(4) limits itself to 2604 interrupts per second.  */
++  irqhelp_max_rate = 5000;
++
+   rump_register_net ();
+   machdev_trivfs_init (argc, argv, bootstrap_resume_task, "rumpnet", "/dev/rumpnet", &bootstrap);
+   machdev_device_init ();

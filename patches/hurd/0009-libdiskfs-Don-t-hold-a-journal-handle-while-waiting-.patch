@@ -1,0 +1,185 @@
+libdiskfs: Don't hold a journal handle while waiting for a translator.
+
+dir_lookup held its handle while it started a translator and waited for it.
+When the periodic commit began meanwhile, it waited for that handle, the
+lookup for the translator, and the translator's own requests to this
+filesystem for the commit: the filesystem hung for good.  With the root
+filesystem journaled, that stopped two boots out of three in QEMU.
+
+Let go of the handle around fshelp_fetch_root, and likewise around the
+calls to fsys_goaway and fshelp_set_active.  Also make fshelp_fetch_root
+always return with the lock held, as its callers expect, and start a
+translator again when it has died, as it did before October 2026.
+
+diff --git a/libdiskfs/dir-lookup.c b/libdiskfs/dir-lookup.c
+index 538baa55..f16b359d 100644
+--- a/libdiskfs/dir-lookup.c
++++ b/libdiskfs/dir-lookup.c
+@@ -262,6 +262,14 @@ try_lookup (struct protid *dircred,
+ 	    .modep = &np->dn_stat.st_mode,
+ 	    .next = dircred->po,
+ 	  };
++	  /* Starting the translator, and asking it for its root, waits for
++	     another program, which can itself need this filesystem.  A
++	     journal commit that drains our handle meanwhile would block
++	     its requests, and we would never finish: let go of the
++	     handle.  Nothing below here needs the earlier changes to be
++	     in the same transaction.  */
++	  diskfs_journal_stop_transaction (txn);
++
+ 	  err = fshelp_fetch_root (&np->transbox,
+ 				   &cookie,
+ 				   dirport,
+@@ -273,6 +281,12 @@ try_lookup (struct protid *dircred,
+ 				   _diskfs_translator_callback2,
+ 				   do_retry, retry_name, retry_port);
+ 
++	  /* A start can wait for a commit, so not with a node locked.  NP
++	     was unlocked inside fshelp_fetch_root anyway.  */
++	  pthread_mutex_unlock (&np->lock);
++	  txn = diskfs_journal_start_transaction ();
++	  pthread_mutex_lock (&np->lock);
++
+ 	  /* fetch_root copies DIRPORT for success, so we always should
+ 	     deallocate our send right.  */
+ 	  mach_port_deallocate (mach_task_self (), dirport);
+diff --git a/libdiskfs/dir-unlink.c b/libdiskfs/dir-unlink.c
+index ddf4c442..5ca5a078 100644
+--- a/libdiskfs/dir-unlink.c
++++ b/libdiskfs/dir-unlink.c
+@@ -81,13 +81,16 @@ diskfs_S_dir_unlink (struct protid *dircred,
+     diskfs_nput (np);
+   pthread_mutex_unlock (&dnp->lock);
+ 
++  /* The translator can write to this filesystem before it goes away: not
++     while holding a journal handle; see dir-lookup.c.  */
++  diskfs_journal_end_transaction (txn, 1, diskfs_synchronous);
++
+   if (control)
+     {
+       fsys_goaway (control, FSYS_GOAWAY_UNLINK);
+       mach_port_deallocate (mach_task_self (), control);
+     }
+ 
+-  diskfs_journal_end_transaction (txn, 1, diskfs_synchronous);
+   return 0;
+ 
+  drop_dirstat:
+diff --git a/libdiskfs/file-set-trans.c b/libdiskfs/file-set-trans.c
+index 3923a2ab..d59e6269 100644
+--- a/libdiskfs/file-set-trans.c
++++ b/libdiskfs/file-set-trans.c
+@@ -78,15 +78,16 @@ try_set_translator (struct protid *cred,
+       if ((control != MACH_PORT_NULL) && ((active_flags & FS_TRANS_EXCL) == 0))
+ 	{
+ 	  pthread_mutex_unlock (&np->lock);
++	  /* The translator can write to this filesystem before it goes
++	     away: not while holding a journal handle; see dir-lookup.c.  */
++	  diskfs_journal_stop_transaction (txn);
+ 	  err = fsys_goaway (control, killtrans_flags);
+ 	  mach_port_deallocate (mach_task_self (), control);
+ 	  if (err && (err != MIG_SERVER_DIED)
+ 	      && (err != MACH_SEND_INVALID_DEST))
+-	    {
+-	      diskfs_journal_stop_transaction (txn);
+-	      return err;
+-	    }
++	    return err;
+ 	  err = 0;
++	  txn = diskfs_journal_start_transaction ();
+ 	  pthread_mutex_lock (&np->lock);
+ 	}
+       else if (control != MACH_PORT_NULL)
+@@ -105,8 +106,14 @@ try_set_translator (struct protid *cred,
+ 
+   if (active_flags & FS_TRANS_SET)
+     {
++      /* This waits for a translator that is starting up, which can need
++	 this filesystem: not while holding a journal handle either.  */
++      diskfs_journal_stop_transaction (txn);
+       err = fshelp_set_active (&np->transbox, active,
+ 				 active_flags & FS_TRANS_EXCL);
++      pthread_mutex_unlock (&np->lock);
++      txn = diskfs_journal_start_transaction ();
++      pthread_mutex_lock (&np->lock);
+       if (err)
+ 	{
+ 	  pthread_mutex_unlock (&np->lock);
+diff --git a/libdiskfs/fsys-getroot.c b/libdiskfs/fsys-getroot.c
+index 5faa74df..db9b89f1 100644
+--- a/libdiskfs/fsys-getroot.c
++++ b/libdiskfs/fsys-getroot.c
+@@ -90,6 +90,8 @@ diskfs_S_fsys_getroot (struct diskfs_control *pt,
+ 	.next = &peropen_context,
+       };
+ 
++      /* Not while holding a journal handle; see dir-lookup.c.  */
++      diskfs_journal_stop_transaction (txn);
+       err = fshelp_fetch_root (&diskfs_root_node->transbox,
+ 			       &cookie, dotdot, &user, flags,
+ 			       _diskfs_translator_callback1,
+@@ -100,7 +102,6 @@ diskfs_S_fsys_getroot (struct diskfs_control *pt,
+ 	  pthread_mutex_unlock (&diskfs_root_node->lock);
+ 	  pthread_rwlock_unlock (&diskfs_fsys_lock);
+ 	  drop_idvec ();
+-	  diskfs_journal_stop_transaction (txn);
+ 	  if (!err)
+ 	    *returned_port_poly = MACH_MSG_TYPE_MOVE_SEND;
+ 	  return err;
+@@ -108,6 +109,10 @@ diskfs_S_fsys_getroot (struct diskfs_control *pt,
+ 
+       /* ENOENT means the translator was removed in the interim. */
+       err = 0;
++      pthread_mutex_unlock (&diskfs_root_node->lock);
++      txn = diskfs_journal_start_transaction ();
++      pthread_mutex_lock (&diskfs_root_node->lock);
++      type = diskfs_root_node->dn_stat.st_mode & S_IFMT;
+     }
+ 
+   if (type == S_IFLNK && !(flags & (O_NOLINK | O_NOTRANS)))
+diff --git a/libfshelp/fetch-root.c b/libfshelp/fetch-root.c
+index c767f718..9afbbdec 100644
+--- a/libfshelp/fetch-root.c
++++ b/libfshelp/fetch-root.c
+@@ -112,7 +112,10 @@ fshelp_fetch_root (struct transbox *box, void *cookie,
+ 
+       err = (*callback1) (box->cookie, cookie, &uid, &gid, &argz, &argz_len);
+       if (err)
+-	goto return_error;
++	{
++	  pthread_mutex_lock (box->lock);
++	  goto return_error;
++	}
+ 
+       ourauth = getauth ();
+       if (ourauth == MACH_PORT_NULL)
+@@ -125,7 +128,12 @@ fshelp_fetch_root (struct transbox *box, void *cookie,
+ 			       uidarray, 1, uidarray, 2,
+ 			       gidarray, 1, gidarray, 2, &newauth);
+ 	  if (err)
+-	    goto return_error;
++	    {
++	      mach_port_deallocate (mach_task_self (), ourauth);
++	      free (argz);
++	      pthread_mutex_lock (box->lock);
++	      goto return_error;
++	    }
+ 	}
+ 
+       memset (ports, 0, INIT_PORT_MAX * sizeof (mach_port_t));
+@@ -181,12 +189,10 @@ fshelp_fetch_root (struct transbox *box, void *cookie,
+     }
+ 
+   control = box->active;
+-  /* FIXME: handle error properly */
+-  err = mach_port_mod_refs (mach_task_self (), control,
+-			    MACH_PORT_RIGHT_SEND, 1);
++  /* This fails when the translator has died, as CONTROL is a dead name then.
++     fsys_getroot below fails too, and we start the translator again.  */
++  mach_port_mod_refs (mach_task_self (), control, MACH_PORT_RIGHT_SEND, 1);
+   pthread_mutex_unlock (box->lock);
+-  if (err)
+-    return err;
+ 
+   /* Cancellation point XXX */
+   err = fsys_getroot (control, dotdot, MACH_MSG_TYPE_COPY_SEND,
