@@ -1,0 +1,330 @@
+--- a/build/moz.configure/init.configure
++++ b/build/moz.configure/init.configure
+@@ -493,8 +493,10 @@
+     elif os.startswith("kfreebsd") and os.endswith("-gnu"):
+         canonical_os = "GNU"
+         canonical_kernel = "kFreeBSD"
+-    elif os.startswith("gnu"):
++    elif os.startswith(("gnu", "hurd")):
++        # GNU/Hurd: "x86_64-pc-gnu", or "x86_64-unknown-hurd-gnu" for Rust.
+         canonical_os = canonical_kernel = "GNU"
++        os = raw_os = "hurd-gnu"
+     elif os in ("windows-msvc", "windows-gnu"):
+         canonical_os = canonical_kernel = "WINNT"
+         if os == "windows-msvc":
+@@ -940,6 +942,21 @@
+ 
+ 
+ @depends(target)
++def target_is_hurd(target):
++    if target.kernel == "GNU":
++        return True
++
++
++set_define("XP_HURD", target_is_hurd)
++
++
++# The Hurd has no fixed limits, so POSIX has it leave these undefined.
++set_define("PATH_MAX", depends(when=target_is_hurd)(lambda: 4096))
++set_define("MAXPATHLEN", depends(when=target_is_hurd)(lambda: 4096))
++set_define("HOST_NAME_MAX", depends(when=target_is_hurd)(lambda: 255))
++
++
++@depends(target)
+ def target_is_openbsd(target):
+     if target.kernel == "OpenBSD":
+         return True
+--- a/gfx/wr/swgl/src/gl.cc
++++ b/gfx/wr/swgl/src/gl.cc
+@@ -9,7 +9,7 @@
+ #include <stdio.h>
+ #include <math.h>
+ 
+-#ifdef __MACH__
++#ifdef __APPLE__
+ #  include <mach/mach.h>
+ #  include <mach/mach_time.h>
+ #else
+@@ -1553,7 +1553,7 @@
+ }
+ 
+ static uint64_t get_time_value() {
+-#ifdef __MACH__
++#ifdef __APPLE__
+   return mach_absolute_time();
+ #elif defined(_WIN32)
+   LARGE_INTEGER time;
+--- a/hal/moz.build
++++ b/hal/moz.build
+@@ -85,7 +85,7 @@
+         "fallback/FallbackScreenConfiguration.cpp",
+         "fallback/FallbackVibration.cpp",
+     ]
+-elif CONFIG["OS_TARGET"] in ("OpenBSD", "NetBSD", "FreeBSD", "DragonFly"):
++elif CONFIG["OS_TARGET"] in ("OpenBSD", "NetBSD", "FreeBSD", "DragonFly", "GNU"):
+     UNIFIED_SOURCES += [
+         "fallback/FallbackHeterogeneousCpuInfo.cpp",
+         "fallback/FallbackProcessPriority.cpp",
+--- a/ipc/chromium/moz.build
++++ b/ipc/chromium/moz.build
+@@ -106,7 +106,7 @@
+         "src/base/process_util_ios.cpp",
+     ]
+ 
+-if CONFIG["TARGET_KERNEL"] in ("DragonFly", "FreeBSD", "NetBSD", "OpenBSD"):
++if CONFIG["TARGET_KERNEL"] in ("DragonFly", "FreeBSD", "GNU", "NetBSD", "OpenBSD"):
+     SOURCES += [
+         "src/base/process_util_linux.cc",
+         "src/base/time_posix.cc",
+--- a/ipc/chromium/src/base/message_loop.cc
++++ b/ipc/chromium/src/base/message_loop.cc
+@@ -27,7 +27,7 @@
+ #  include "base/message_pump_libevent.h"
+ #endif
+ #if defined(XP_LINUX) || defined(__DragonFly__) || defined(XP_FREEBSD) || \
+-    defined(XP_NETBSD) || defined(XP_OPENBSD)
++    defined(XP_NETBSD) || defined(XP_OPENBSD) || defined(XP_HURD)
+ #  if defined(MOZ_WIDGET_GTK)
+ #    include "base/message_pump_glib.h"
+ #  endif
+@@ -281,7 +281,7 @@
+ #  if defined(XP_DARWIN)
+     pump_ = base::MessagePumpMac::Create();
+ #  elif defined(XP_LINUX) || defined(__DragonFly__) || defined(XP_FREEBSD) || \
+-      defined(XP_NETBSD) || defined(XP_OPENBSD)
++      defined(XP_NETBSD) || defined(XP_OPENBSD) || defined(XP_HURD)
+     pump_ = new base::MessagePumpForUI();
+ #  endif  // XP_LINUX
+   } else if (type_ == TYPE_IO) {
+--- a/ipc/chromium/src/base/port.h
++++ b/ipc/chromium/src/base/port.h
+@@ -55,7 +55,7 @@
+ // Define an OS-neutral wrapper for shared library entry points
+ #if defined(XP_WIN)
+ #  define API_CALL __stdcall
+-#elif defined(XP_LINUX) || defined(XP_DARWIN)
++#elif defined(XP_LINUX) || defined(XP_DARWIN) || defined(XP_HURD)
+ #  define API_CALL
+ #endif
+ 
+--- a/ipc/chromium/src/base/process_util_posix.cc
++++ b/ipc/chromium/src/base/process_util_posix.cc
+@@ -130,7 +130,7 @@
+   static const rlim_t kSystemDefaultMaxFds = 256;
+   static const char kFDDir[] = "/dev/fd";
+ #elif defined(__DragonFly__) || defined(XP_FREEBSD) || defined(XP_NETBSD) || \
+-    defined(XP_OPENBSD)
++    defined(XP_OPENBSD) || defined(XP_HURD)
+   // the getrlimit below should never fail, so whatever ..
+   static const rlim_t kSystemDefaultMaxFds = 1024;
+   // at least /dev/fd will exist
+@@ -149,6 +149,10 @@
+   }
+ 
+   if (max_fds > INT_MAX) max_fds = INT_MAX;
++#if defined(XP_HURD)
++  // Every fd is tried in turn below, and the limit may be infinite.
++  if (max_fds > 65536) max_fds = 65536;
++#endif
+ 
+   DirReaderPosix fd_dir(kFDDir);
+ 
+--- a/ipc/glue/GeckoChildProcessHost.cpp
++++ b/ipc/glue/GeckoChildProcessHost.cpp
+@@ -1341,7 +1341,7 @@
+     nsCString path;
+     NS_CopyUnicodeToNative(nsDependentString(gGREBinPath), path);
+ #  if defined(XP_LINUX) || defined(__DragonFly__) || defined(XP_FREEBSD) || \
+-      defined(XP_NETBSD) || defined(XP_OPENBSD)
++      defined(XP_NETBSD) || defined(XP_OPENBSD) || defined(XP_HURD)
+     const char* ld_library_path = PR_GetEnv("LD_LIBRARY_PATH");
+     nsCString new_ld_lib_path(path.get());
+ 
+--- a/js/moz.configure
++++ b/js/moz.configure
+@@ -1409,7 +1409,7 @@
+     if configured_moz_optimize_flags:
+         return configured_moz_optimize_flags
+ 
+-    if target.kernel in ("Darwin", "Linux"):
++    if target.kernel in ("Darwin", "GNU", "Linux"):
+         flags = ["-O3"]
+         if target.os == "Android" and compiler.type == "gcc":
+             flags += ["-fno-reorder-functions"]
+--- a/js/src/jit/ProcessExecutableMemory.h
++++ b/js/src/jit/ProcessExecutableMemory.h
+@@ -18,6 +18,10 @@
+ // attacks.
+ #if JS_BITS_PER_WORD == 32
+ static const size_t MaxCodeBytesPerProcess = 140 * 1024 * 1024;
++#elif defined(__GNU__)
++// The Hurd's kernel limits each task's address space to the size of the
++// physical memory, and this is all reserved at startup.
++static const size_t MaxCodeBytesPerProcess = 508 * 1024 * 1024;
+ #else
+ // This is the largest number which satisfies various alignment static
+ // asserts that is <= INT32_MAX. If we ever want to increase this, we need to
+--- a/js/src/wasm/WasmProcess.cpp
++++ b/js/src/wasm/WasmProcess.cpp
+@@ -296,6 +296,13 @@
+     return;
+   }
+ 
++#  ifdef __GNU__
++  // The Hurd's kernel limits each task's address space to the size of the
++  // physical memory, even for inaccessible mappings, so the several GiB
++  // reserved per memory would often fail.  Use explicit bounds checks.
++  return;
++#  endif
++
+   if (gc::VirtualMemoryLimit() != size_t(-1) &&
+       gc::VirtualMemoryLimit() < MinVirtualMemoryLimitForHugeMemory) {
+     return;
+--- a/js/src/wasm/WasmSignalHandlers.cpp
++++ b/js/src/wasm/WasmSignalHandlers.cpp
+@@ -114,8 +114,8 @@
+ #      define R01_sig(p) ((p)->sc_frame.fixreg[1])
+ #      define R32_sig(p) ((p)->sc_frame.srr0)
+ #    endif
+-#  elif defined(__linux__) || defined(__sun)
+-#    if defined(__linux__)
++#  elif defined(__linux__) || defined(__sun) || defined(__GNU__)
++#    if defined(__linux__) || defined(__GNU__)
+ #      define EIP_sig(p) ((p)->uc_mcontext.gregs[REG_EIP])
+ #      define EBP_sig(p) ((p)->uc_mcontext.gregs[REG_EBP])
+ #      define ESP_sig(p) ((p)->uc_mcontext.gregs[REG_ESP])
+--- a/media/libopus/moz.build
++++ b/media/libopus/moz.build
+@@ -40,7 +40,7 @@
+     DEFINES["ENABLE_ASSERTIONS"] = True
+ 
+ if CONFIG["OS_ARCH"] in ("Linux", "Darwin", "DragonFly", "FreeBSD",
+-                         "NetBSD", "OpenBSD"):
++                         "NetBSD", "OpenBSD", "GNU"):
+     DEFINES["HAVE_LRINTF"] = True
+ 
+ if CONFIG["OS_ARCH"] == "WINNT":
+--- a/python/mozbuild/mozbuild/configure/constants.py
++++ b/python/mozbuild/mozbuild/configure/constants.py
+@@ -49,6 +49,7 @@
+         "Darwin",
+         "DragonFly",
+         "FreeBSD",
++        "GNU",
+         "kFreeBSD",
+         "Linux",
+         "NetBSD",
+@@ -138,6 +139,7 @@
+     "Darwin": "__APPLE__",
+     "DragonFly": "__DragonFly__",
+     "FreeBSD": "__FreeBSD__",
++    "GNU": "__GNU__",
+     "kFreeBSD": "__FreeBSD_kernel__",
+     "Linux": "__linux__",
+     "NetBSD": "__NetBSD__",
+--- a/third_party/rust/mtu/src/lib.rs
++++ b/third_party/rust/mtu/src/lib.rs
+@@ -111,6 +111,7 @@
+ //
+ // See <https://github.com/mozilla/mtu/issues/82>.
+ #[cfg(any(
++    target_os = "hurd",
+     target_os = "ios",
+     target_os = "tvos",
+     target_os = "visionos",
+--- a/toolkit/components/kvstore/src/fs.rs
++++ b/toolkit/components/kvstore/src/fs.rs
+@@ -50,7 +50,12 @@
+                 os::unix::prelude::*,
+             };
+             let path = CString::new(String::from_utf16(&*self.0).map_err(io::Error::other)?)?;
+-            let mut bytes = [0 as libc::c_char; libc::PATH_MAX as usize];
++            // The Hurd has no fixed limit; the C++ code uses 4096 there too.
++            #[cfg(target_os = "hurd")]
++            const PATH_MAX: usize = 4096;
++            #[cfg(not(target_os = "hurd"))]
++            const PATH_MAX: usize = libc::PATH_MAX as usize;
++            let mut bytes = [0 as libc::c_char; PATH_MAX];
+             let ptr = unsafe { libc::realpath(path.as_ptr(), bytes[..].as_mut_ptr()) };
+             if ptr.is_null() {
+                 return Err(io::Error::last_os_error());
+--- a/toolkit/moz.configure
++++ b/toolkit/moz.configure
+@@ -396,6 +396,9 @@
+         return ("sunaudio",)
+     elif target.os == "WINNT":
+         return ("wasapi",)
++    elif target.kernel == "GNU":
++        # The Hurd has no sound server, so build without audio output.
++        return None
+     else:
+         return ("pulseaudio",)
+ 
+@@ -754,8 +757,14 @@
+ 
+ # Hardware-accelerated video decode (VAAPI, Vulkan, V4L2) on Linux
+ # ================================================================
+-set_config("MOZ_ENABLE_VAAPI", True, when=toolkit_gtk)
+-set_define("MOZ_ENABLE_VAAPI", True, when=toolkit_gtk)
++@depends(toolkit_gtk, target)
++def toolkit_gtk_vaapi(toolkit_gtk, target):
++    # The Hurd has no DRM drivers.
++    return (toolkit_gtk and target.kernel != "GNU") or None
++
++
++set_config("MOZ_ENABLE_VAAPI", True, when=toolkit_gtk_vaapi)
++set_define("MOZ_ENABLE_VAAPI", True, when=toolkit_gtk_vaapi)
+ 
+ set_config("MOZ_ENABLE_VULKAN_VIDEO", True, when=toolkit_gtk)
+ set_define("MOZ_ENABLE_VULKAN_VIDEO", True, when=toolkit_gtk)
+--- a/xpcom/build/BinaryPath.h
++++ b/xpcom/build/BinaryPath.h
+@@ -6,6 +6,10 @@
+ #define mozilla_BinaryPath_h
+ 
+ #include "nsXPCOMPrivate.h"  // for MAXPATHLEN
++#ifdef __GNU__
++#  include <hurd.h>
++#  include <hurd/process.h>
++#endif
+ #ifdef XP_WIN
+ #  include <windows.h>
+ #elif defined(XP_DARWIN)
+@@ -273,6 +277,18 @@
+     return NS_ERROR_FAILURE;
+   }
+ 
++#elif defined(__GNU__)
++  static nsresult Get(char aResult[MAXPATHLEN]) {
++    process_t proc = getproc();
++    string_t exe;
++    kern_return_t err = proc_get_exe(proc, getpid(), exe);
++    mach_port_deallocate(mach_task_self(), proc);
++    if (err || !exe[0] || !realpath(exe, aResult)) {
++      return NS_ERROR_FAILURE;
++    }
++    return NS_OK;
++  }
++
+ #else
+ #  error Oops, you need platform-specific code here
+ #endif
+--- a/xpcom/reflect/xptcall/md/unix/moz.build
++++ b/xpcom/reflect/xptcall/md/unix/moz.build
+@@ -17,15 +17,12 @@
+             "xptcstubs_asm_aarch64.S",
+         ]
+ 
+-if CONFIG["OS_ARCH"] == "GNU":
+-    if CONFIG["TARGET_CPU"] == "x86":
+-        SOURCES += ["xptcinvoke_gcc_x86_unix.cpp", "xptcstubs_gcc_x86_unix.cpp"]
+-
+ if CONFIG["OS_ARCH"] in (
+     "Linux",
+     "Bitrig",
+     "DragonFly",
+     "FreeBSD",
++    "GNU",
+     "NetBSD",
+     "OpenBSD",
+     "SunOS",
