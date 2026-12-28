@@ -164,6 +164,9 @@
                           (string-append sysroot "/usr/include"))))
            (list libc #$@(map cadr
                               (package-propagated-inputs cross-libc/hurd))))
+          ;; 'find-files' skips this link to a directory it has already seen.
+          (symlink "x86_64"
+                   (string-append sysroot "/usr/include/mach/machine"))
           (link-tree (string-append libc "/lib")
                      (string-append sysroot "/usr/lib"))
           (mkdir-p (string-append sysroot "/gnu"))
