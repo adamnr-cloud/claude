@@ -57,7 +57,7 @@ about 20 GB free in `/tmp` and `/gnu/store`, and preferably 8 GB of memory
 
 Build it first, on its own, with a root so that `guix gc` keeps it:
 
-    sudo guix build -L guix --target=x86_64-pc-gnu \
+    sudo guix build -L "$PWD/guix" --target=x86_64-pc-gnu \
       -e '(@ (hurd-librewolf) librewolf/hurd)' -r /root/librewolf-hurd
 
 The `sudo` makes this use the same Guix as the installation below, so that
