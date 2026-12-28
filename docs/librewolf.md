@@ -2,7 +2,8 @@
 
 LibreWolf 162.0.1-1, from Guix's own source, cross-compiled from Linux.
 Tested on 28 December 2026 in QEMU (software emulation, 3 GB of RAM), not on
-the X230.
+the X230.  Emulation makes everything very slow (minutes for a page), so this
+says nothing about the speed on real hardware.
 
 ## What was tested
 
@@ -14,12 +15,22 @@ the X230.
 | JavaScript, with its JIT compiler | Works |
 | WebAssembly, including memory | Works |
 | Page and `fetch` over HTTP | Works (`14-librewolf-network.png`) |
-| HTTPS | Handshake works; a self-signed certificate is refused |
-| Keyboard, address bar | Works |
+| A real site, nodejs.org, over HTTPS | Works (`15-librewolf-website.png`) |
+| Certificates that aren't trusted | Refused, as they should be |
+| Keyboard, mouse, address bar | Works |
 | `--headless --screenshot` | Works |
 
-Not tested: real web sites, video, the mouse, extensions, printing,
-downloads, long sessions, several busy tabs.
+The real site, the refused certificates, the keyboard and the mouse were tested
+with the Guix package itself, run as an ordinary user.  The other rows are from
+the same patched source, built by hand.
+
+The test machine's network replaces web sites' certificates with its own, so
+LibreWolf had to be told to trust that one.  Its built-in list of authorities
+loads, and NSS accepts nodejs.org's real certificate with it, but the browser
+hasn't yet been seen to accept a site by that list alone.
+
+Not tested: video, extensions, printing, downloads, long sessions, several
+busy tabs.
 
 ## What is missing
 
@@ -39,15 +50,18 @@ memory, so pages that need a lot of memory fail sooner than on Linux.
 ## Install
 
 `examples/hurd-config-librewolf.scm` is the desktop configuration plus
-LibreWolf. The first build compiles all of LibreWolf. It needs about 20 GB
-free in `/tmp` and `/gnu/store`, and probably 8 GB of memory.
+LibreWolf. The first build compiles all of LibreWolf, which took 72 minutes on
+a 4-core cloud machine with 15 GB of memory; expect hours on an X230. Have
+about 20 GB free in `/tmp` and `/gnu/store`, and preferably 8 GB of memory
+(both are estimates). It adds about 360 MB to the Hurd.
 
 Build it first, on its own, with a root so that `guix gc` keeps it:
 
-    guix build -L guix --target=x86_64-pc-gnu \
-      -e '(@ (hurd-librewolf) librewolf/hurd)' -r ~/librewolf-hurd
+    sudo guix build -L guix --target=x86_64-pc-gnu \
+      -e '(@ (hurd-librewolf) librewolf/hurd)' -r /root/librewolf-hurd
 
-If memory runs out, add `--cores=2`. Then install as usual, naming the
+The `sudo` makes this use the same Guix as the installation below, so that
+nothing is built twice. If memory runs out, add `--cores=2`. Then install as usual, naming the
 configuration:
 
     sudo HURD_CONFIG=$PWD/examples/hurd-config-librewolf.scm \
