@@ -311,6 +311,10 @@
        ;; Dconf isn't available; keep settings in ~/.config instead.
        (setenv "GSETTINGS_BACKEND" "keyfile")
        (setenv "GDK_BACKEND" "x11")
+       ;; Window shadows double the work X does for each change on the screen,
+       ;; all of it on the processor.
+       (unless (getenv "META_COMPOSITOR")
+         (setenv "META_COMPOSITOR" "none"))
        (system* #$(file-append xsetroot "/bin/xsetroot")
                 "-solid" "#3465a4" "-cursor_name" "left_ptr")
        (execl #$(file-append dbus "/bin/dbus-run-session")

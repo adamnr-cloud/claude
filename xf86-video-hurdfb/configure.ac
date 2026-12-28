@@ -1,5 +1,5 @@
 AC_PREREQ([2.60])
-AC_INIT([xf86-video-hurdfb], [0.1.0], [bug-hurd@gnu.org], [xf86-video-hurdfb])
+AC_INIT([xf86-video-hurdfb], [0.2.0], [bug-hurd@gnu.org], [xf86-video-hurdfb])
 AC_CONFIG_SRCDIR([src/hurdfb.c])
 AC_CONFIG_HEADERS([config.h])
 AC_CONFIG_AUX_DIR([.])

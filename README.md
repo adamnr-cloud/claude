@@ -66,6 +66,9 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    keyboard, the kernel console stays hidden until one of the last two.
    Tested in QEMU by switching the state from gdb, and used on an X230 with
    the client running. `patches/gnumach` doesn't have this fix.
+5. **pmap: Map the framebuffer for user space with Write Combining.** Programs
+   that draw on the screen through `/dev/mem`, X and the console client, had to
+   write each pixel uncached; upstream only sped up the kernel's own console.
 
 `patches/hurd` (against upstream `92b00125`, 23 December 2026; Guix's own
 version is from October 2025 and has no journal):
@@ -244,6 +247,9 @@ Leave by closing the terminal or with Ctrl-Alt-Backspace; the console comes
 back. The logs are `/var/log/Xorg.0.log`, `/var/log/Xorg.0.stderr` and
 `~/.start-desktop.log`. If GNOME Terminal can't start, xterm opens instead.
 
+Window shadows are off, because they double the work for the X server. To have
+them, run `sudo META_COMPOSITOR=xrender start-desktop`.
+
 The keyboard layout is the `#:keyboard-layout` in the configuration (`"gb"` in
 the example).
 
@@ -254,8 +260,12 @@ ordinary user, typing with the UK layout, moving windows, closing the session or
 Ctrl-Alt-Backspace, the return to the console, and `halt`. Built with Guix
 `e2115d6` (24 December 2026).
 
-Not tested: the ThinkPad, its TrackPoint and touchpad (they need to act as a
-PS/2 mouse), and speed on real hardware.
+It also runs on a ThinkPad X230 with Libreboot. Scrolling was slow there, so
+since then the driver only writes pixels that changed (a sixth of the data for
+scrolling text) and `gnumach-upstream` 0005 makes each write faster. The effect
+on the ThinkPad hasn't been measured. Because unchanged pixels are left alone, a
+kernel message drawn over the desktop, which `patches/gnumach` still allows,
+stays until something changes there.
 
 Known limits:
 

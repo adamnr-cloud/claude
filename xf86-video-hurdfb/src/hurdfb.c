@@ -10,6 +10,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -37,6 +39,8 @@ typedef struct
   size_t map_size;
   char *fb;                     /* first pixel */
   void *shadow;                 /* what X draws in */
+  char *shown;                  /* what the framebuffer holds, or NULL */
+  Bool redraw;                  /* SHOWN is out of date */
   CloseScreenProcPtr CloseScreen;
   CreateScreenResourcesProcPtr CreateScreenResources;
 } HurdfbRec, *HurdfbPtr;
@@ -102,8 +106,10 @@ hurdfb_unmap (ScrnInfoPtr scrn)
 }
 
 
-/* Shadow framebuffer.  The real one is uncached and slow to read, so X draws
-   in ordinary memory and only changed areas are copied out.  */
+/* Shadow framebuffer.  The real one is slow to write and slower to read, so X
+   draws in ordinary memory and only pixels that changed are copied out.  X
+   reports whole areas as damaged, but when text scrolls, say, most pixels in
+   them keep their colour.  A second copy tells which.  */
 
 static void *
 hurdfb_window (ScreenPtr screen, CARD32 row, CARD32 offset, int mode,
@@ -118,15 +124,82 @@ hurdfb_window (ScreenPtr screen, CARD32 row, CARD32 offset, int mode,
   return p->fb + (size_t) row * p->info.pitch + offset;
 }
 
+/* Copy LEN bytes from SRC to the framebuffer at DST, except where SHOWN says
+   that they are there already.  */
+static void
+hurdfb_copy_changed (char *dst, const char *src, char *shown, size_t len)
+{
+  uint64_t new, old;
+  size_t i;
+
+  for (i = 0; i + sizeof new <= len; i += sizeof new)
+    {
+      memcpy (&new, src + i, sizeof new);
+      memcpy (&old, shown + i, sizeof old);
+      if (new != old)
+        {
+          *(volatile uint64_t *) (dst + i) = new;
+          memcpy (shown + i, &new, sizeof new);
+        }
+    }
+  if (i < len && memcmp (src + i, shown + i, len - i))
+    {
+      memcpy (dst + i, src + i, len - i);
+      memcpy (shown + i, src + i, len - i);
+    }
+}
+
 static void
 hurdfb_update (ScreenPtr screen, shadowBufPtr buf)
 {
-  HurdfbPtr p = HURDFB (xf86ScreenToScrn (screen));
+  ScrnInfoPtr scrn = xf86ScreenToScrn (screen);
+  HurdfbPtr p = HURDFB (scrn);
+  size_t cpp = p->info.bpp / 8;
+  size_t stride = scrn->displayWidth * cpp;
+  size_t width = scrn->virtualX * cpp;
+  RegionPtr damage;
+  BoxPtr box;
+  int n, y;
 
   if (p->info.bpp == 24)
-    shadowUpdate32to24 (screen, buf);
-  else
-    shadowUpdatePacked (screen, buf);
+    {
+      shadowUpdate32to24 (screen, buf);
+      return;
+    }
+  if (!p->shown)
+    {
+      shadowUpdatePacked (screen, buf);
+      return;
+    }
+  if (!scrn->vtSema || !p->fb)
+    return;
+
+  if (p->redraw)
+    {
+      for (y = 0; y < scrn->virtualY; y++)
+        {
+          memcpy (p->shown + y * stride, (char *) p->shadow + y * stride,
+                  width);
+          memcpy (p->fb + (size_t) y * p->info.pitch, p->shown + y * stride,
+                  width);
+        }
+      p->redraw = FALSE;
+      return;
+    }
+
+  damage = DamageRegion (buf->pDamage);
+  box = RegionRects (damage);
+  for (n = RegionNumRects (damage); n > 0; n--, box++)
+    {
+      /* Whole 8-byte units, but not past the end of the row.  */
+      size_t start = box->x1 * cpp & ~(size_t) 7;
+      size_t end = min ((box->x2 * cpp + 7) & ~(size_t) 7, width);
+
+      for (y = box->y1; y < box->y2; y++)
+        hurdfb_copy_changed (p->fb + (size_t) y * p->info.pitch + start,
+                             (char *) p->shadow + y * stride + start,
+                             p->shown + y * stride + start, end - start);
+    }
 }
 
 static Bool
@@ -160,6 +233,7 @@ hurdfb_adjust_frame (ScrnInfoPtr scrn, int x, int y)
 static Bool
 hurdfb_enter_vt (ScrnInfoPtr scrn)
 {
+  HURDFB (scrn)->redraw = TRUE; /* someone else may have drawn */
   return TRUE;
 }
 
@@ -198,6 +272,8 @@ hurdfb_close_screen (ScreenPtr screen)
   hurdfb_unmap (scrn);
   free (p->shadow);
   p->shadow = NULL;
+  free (p->shown);
+  p->shown = NULL;
   scrn->vtSema = FALSE;
 
   screen->CreateScreenResources = p->CreateScreenResources;
@@ -219,6 +295,11 @@ hurdfb_screen_init (ScreenPtr screen, int argc, char **argv)
                       scrn->displayWidth * (scrn->bitsPerPixel / 8));
   if (!p->shadow)
     goto fail;
+
+  /* Without this one, every damaged pixel is copied.  */
+  p->shown = malloc ((size_t) scrn->virtualY * scrn->displayWidth
+                     * (scrn->bitsPerPixel / 8));
+  p->redraw = TRUE;
 
   miClearVisualTypes ();
   if (!miSetVisualTypes (scrn->depth, TrueColorMask, scrn->rgbBits, TrueColor)
@@ -263,6 +344,8 @@ hurdfb_screen_init (ScreenPtr screen, int argc, char **argv)
 fail:
   free (p->shadow);
   p->shadow = NULL;
+  free (p->shown);
+  p->shown = NULL;
   hurdfb_unmap (scrn);
   return FALSE;
 }

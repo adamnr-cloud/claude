@@ -95,7 +95,7 @@
 (define xf86-video-hurdfb
   (package
     (name "xf86-video-hurdfb")
-    (version "0.1.0")
+    (version "0.2.0")
     (source (local-file "../xf86-video-hurdfb" "xf86-video-hurdfb-checkout"
                         #:recursive? #t))
     (build-system gnu-build-system)

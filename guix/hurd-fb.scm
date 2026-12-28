@@ -81,7 +81,9 @@
            (local-file
             "../patches/gnumach-upstream/0003-x86_64-Request-video-information-through-multiboot1-.patch")
            (local-file
-            "../patches/gnumach-upstream/0004-kd-Leave-the-framebuffer-to-the-user-land-console-wh.patch")))))
+            "../patches/gnumach-upstream/0004-kd-Leave-the-framebuffer-to-the-user-land-console-wh.patch")
+           (local-file
+            "../patches/gnumach-upstream/0005-pmap-Map-the-framebuffer-for-user-space-with-Write-C.patch")))))
       (arguments
        (substitute-keyword-arguments (package-arguments gnumach)
          ((#:configure-flags flags ''())

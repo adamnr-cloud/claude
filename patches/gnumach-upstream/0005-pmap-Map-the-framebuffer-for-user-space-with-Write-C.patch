@@ -1,0 +1,131 @@
+From 3fbdb2f9ffaa8dd100b77f18b9b27dcb4a8ffa13 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 11:59:40 +0000
+Subject: [PATCH] pmap: Map the framebuffer for user space with Write Combining
+
+Pages outside main memory that user space maps through /dev/mem were
+always uncached, so that each write by the console client or an X server
+went to the framebuffer on its own.  The kernel's own console already
+uses Write Combining.  Use it for every mapping of the boot loader's
+framebuffer; besides being faster, this keeps the memory type the same in
+all mappings, as the processor manuals ask for.
+---
+ i386/i386/pat.c      | 21 +++++++++++++++++++++
+ i386/i386/pat.h      | 10 ++++++++++
+ i386/i386at/mbinfo.c | 14 ++++++++++++++
+ i386/intel/pmap.c    |  5 +++--
+ 4 files changed, 48 insertions(+), 2 deletions(-)
+
+diff --git a/i386/i386/pat.c b/i386/i386/pat.c
+index 5467629..596873b 100644
+--- a/i386/i386/pat.c
++++ b/i386/i386/pat.c
+@@ -138,3 +138,24 @@ x86_pat_uncached (void)
+ {
+   return x86_pat_index_to_pte (x86_pat_mct2pi[X86_PAT_UC]);
+ }
++
++static phys_addr_t fb_start, fb_end;
++
++void
++x86_pat_register_fb (phys_addr_t start, phys_addr_t size)
++{
++  fb_start = start;
++  fb_end = start + size;
++}
++
++pt_mem_type_t
++x86_pat_device (phys_addr_t pa)
++{
++  pt_mem_type_t mem_type;
++
++  if (pa >= fb_start && pa < fb_end
++      && x86_pat_memtype_to_pte (X86_PAT_WC, &mem_type))
++    return mem_type;
++
++  return x86_pat_uncached ();
++}
+diff --git a/i386/i386/pat.h b/i386/i386/pat.h
+index 83faf25..6798a25 100644
+--- a/i386/i386/pat.h
++++ b/i386/i386/pat.h
+@@ -83,4 +83,14 @@ x86_pat_copy_boot_cpu (void);
+ pt_mem_type_t
+ x86_pat_uncached (void);
+ 
++/* Record where the boot loader's frame buffer is, for x86_pat_device. */
++void
++x86_pat_register_fb (phys_addr_t start, phys_addr_t size);
++
++/* The memory type for mapping the page at PA, which is not main memory:
++   Write Combining, if supported, for the frame buffer, uncached for
++   anything else. */
++pt_mem_type_t
++x86_pat_device (phys_addr_t pa);
++
+ #endif /* _I386_PAT_H */
+diff --git a/i386/i386at/mbinfo.c b/i386/i386at/mbinfo.c
+index 0722b8e..2b36e18 100644
+--- a/i386/i386at/mbinfo.c
++++ b/i386/i386at/mbinfo.c
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <string.h>
++#include <i386/pat.h>
+ #include <i386at/mbinfo.h>
+ #include <mach/vm_param.h>
+ #include <vm/pmap.h>
+@@ -27,6 +28,19 @@ void
+ mbinfo_register_boot_data(const struct multiboot_raw_info *mbi)
+ {
+ 	mb_info = *mbi;
++
++	/* Let user-land consoles and X servers draw as fast as we do.  */
++	if (mbi->flags & MULTIBOOT_FRAMEBUFFER
++	    && mbi->fb_info.framebuffer_type == MULTIBOOT_FRAMEBUFFER_TYPE_RGB)
++	  {
++		phys_addr_t start = mbi->fb_info.framebuffer_addr;
++		phys_addr_t end = start
++			+ ((phys_addr_t)mbi->fb_info.framebuffer_pitch
++			   * mbi->fb_info.framebuffer_height);
++
++		start = trunc_phys(start);
++		x86_pat_register_fb(start, round_phys(end) - start);
++	  }
+ }
+ 
+ io_return_t
+diff --git a/i386/intel/pmap.c b/i386/intel/pmap.c
+index 5d9ac48..3af0d5f 100644
+--- a/i386/intel/pmap.c
++++ b/i386/intel/pmap.c
+@@ -83,6 +83,7 @@
+ #include <i386/proc_reg.h>
+ #include <i386/locore.h>
+ #include <i386/model_dep.h>
++#include <i386/pat.h>
+ #include <i386/spl.h>
+ #include <i386at/biosmem.h>
+ #include <i386at/model_dep.h>
+@@ -2258,7 +2259,7 @@ Retry:
+ 		template |= INTEL_PTE_WRITE;
+ 	    if (machine_slot[cpu_number()].cpu_type >= CPU_TYPE_I486
+ 		&& !is_physmem)
+-		template |= INTEL_PTE_NCACHE|INTEL_PTE_WTHRU;
++		template |= x86_pat_device(pa);
+ 	    if (wired)
+ 		template |= INTEL_PTE_WIRED;
+ 	    i = ptes_per_vm_page;
+@@ -2370,7 +2371,7 @@ Retry:
+ 		template |= INTEL_PTE_WRITE;
+ 	    if (machine_slot[cpu_number()].cpu_type >= CPU_TYPE_I486
+ 		&& !is_physmem)
+-		template |= INTEL_PTE_NCACHE|INTEL_PTE_WTHRU;
++		template |= x86_pat_device(pa);
+ 	    if (wired)
+ 		template |= INTEL_PTE_WIRED;
+ 	    i = ptes_per_vm_page;
+-- 
+2.43.0
+
