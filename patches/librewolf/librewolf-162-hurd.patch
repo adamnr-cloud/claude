@@ -34,6 +34,28 @@
  def target_is_openbsd(target):
      if target.kernel == "OpenBSD":
          return True
+--- a/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp
++++ b/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp
+@@ -1289,7 +1289,7 @@
+          aFormat == AV_PIX_FMT_YUV420P10LE || aFormat == AV_PIX_FMT_YUV420P12LE;
+ }
+ 
+-#  if defined(MOZ_WIDGET_GTK)
++#  if defined(MOZ_USE_HWDECODE) && defined(MOZ_WIDGET_GTK)
+ bool FFmpegVideoDecoder<LIBAV_VER>::IsLinuxHDR() const {
+   if (!mInfo.mColorPrimaries || !mInfo.mTransferFunction) {
+     return false;
+--- a/dom/media/platforms/ffmpeg/FFmpegVulkanVideoDecoder.cpp
++++ b/dom/media/platforms/ffmpeg/FFmpegVulkanVideoDecoder.cpp
+@@ -47,6 +47,8 @@
+ #    include <unistd.h>
+ #  elif defined(XP_SOLARIS) || defined(__sun)
+ #    include <sys/mkdev.h>  // major(), minor() for st_rdev
++#  elif defined(__GNU__)
++#    include <sys/sysmacros.h>
+ #  elif defined(XP_FREEBSD) || defined(XP_OPENBSD) || defined(XP_NETBSD)
+ #    include <sys/types.h>  // major(), minor() for st_rdev (BSD)
+ #  endif
 --- a/gfx/wr/swgl/src/gl.cc
 +++ b/gfx/wr/swgl/src/gl.cc
 @@ -9,7 +9,7 @@
@@ -193,6 +215,18 @@
  #      define EIP_sig(p) ((p)->uc_mcontext.gregs[REG_EIP])
  #      define EBP_sig(p) ((p)->uc_mcontext.gregs[REG_EBP])
  #      define ESP_sig(p) ((p)->uc_mcontext.gregs[REG_ESP])
+--- a/media/ffvpx/libavutil/hwcontext_vulkan.c
++++ b/media/ffvpx/libavutil/hwcontext_vulkan.c
+@@ -57,6 +57,9 @@
+ #include <sys/sysmacros.h>
+ #endif
+ #include <sys/stat.h>
++#ifdef __GNU__
++#include <sys/sysmacros.h>
++#endif
+ #include <xf86drm.h>
+ #include <drm_fourcc.h>
+ #include "hwcontext_drm.h"
 --- a/media/libopus/moz.build
 +++ b/media/libopus/moz.build
 @@ -40,7 +40,7 @@
@@ -222,6 +256,260 @@
      "kFreeBSD": "__FreeBSD_kernel__",
      "Linux": "__linux__",
      "NetBSD": "__NetBSD__",
+--- a/third_party/abseil-cpp/absl/debugging/internal/elf_mem_image.h
++++ b/third_party/abseil-cpp/absl/debugging/internal/elf_mem_image.h
+@@ -33,7 +33,7 @@
+ #error ABSL_HAVE_ELF_MEM_IMAGE cannot be directly set
+ #endif
+ 
+-#if defined(__ELF__) && !defined(__OpenBSD__) && !defined(__QNX__) &&    \
++#if defined(__ELF__) && !defined(__OpenBSD__) && !defined(__GNU__) && !defined(__QNX__) &&    \
+     !defined(__asmjs__) && !defined(__wasm__) && !defined(__HAIKU__) &&  \
+     !defined(__sun) && !defined(__VXWORKS__) && !defined(__hexagon__) && \
+     !defined(__XTENSA__)
+--- a/third_party/angle/angle_common_gn/moz.build
++++ b/third_party/angle/angle_common_gn/moz.build
+@@ -139,7 +139,7 @@
+         "/third_party/angle/src/common/system_utils_posix.cpp"
+     ]
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -221,7 +221,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/angle_common_shader_state_gn/moz.build
++++ b/third_party/angle/angle_common_shader_state_gn/moz.build
+@@ -97,7 +97,7 @@
+         "dl"
+     ]
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -168,7 +168,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/angle_program_version_id_gn/moz.build
++++ b/third_party/angle/angle_program_version_id_gn/moz.build
+@@ -1896,7 +1896,7 @@
+         script="/python/mozbuild/mozbuild/action/file_generate_wrapper.py",
+     )
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     GeneratedFile(
+         "/third_party/angle/gen/ANGLEShaderProgramVersion.h.rsp",
+--- a/third_party/angle/angle_translator_headers_gn/moz.build
++++ b/third_party/angle/angle_translator_headers_gn/moz.build
+@@ -73,7 +73,7 @@
+     DEFINES["__STDC_CONSTANT_MACROS"] = True
+     DEFINES["__STDC_FORMAT_MACROS"] = True
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -140,7 +140,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/angle_version_gn/moz.build
++++ b/third_party/angle/angle_version_gn/moz.build
+@@ -70,7 +70,7 @@
+     DEFINES["__STDC_CONSTANT_MACROS"] = True
+     DEFINES["__STDC_FORMAT_MACROS"] = True
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -137,7 +137,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/angle_version_info_gn/moz.build
++++ b/third_party/angle/angle_version_info_gn/moz.build
+@@ -79,7 +79,7 @@
+     DEFINES["__STDC_CONSTANT_MACROS"] = True
+     DEFINES["__STDC_FORMAT_MACROS"] = True
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -146,7 +146,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/includes_gn/moz.build
++++ b/third_party/angle/includes_gn/moz.build
+@@ -69,7 +69,7 @@
+     DEFINES["__STDC_CONSTANT_MACROS"] = True
+     DEFINES["__STDC_FORMAT_MACROS"] = True
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -136,7 +136,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/preprocessor_gn/moz.build
++++ b/third_party/angle/preprocessor_gn/moz.build
+@@ -110,7 +110,7 @@
+         "dl"
+     ]
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -181,7 +181,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/src/common/spirv/angle_spirv_headers_gn/moz.build
++++ b/third_party/angle/src/common/spirv/angle_spirv_headers_gn/moz.build
+@@ -89,7 +89,7 @@
+         "dl"
+     ]
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -160,7 +160,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/translator_gn/moz.build
++++ b/third_party/angle/translator_gn/moz.build
+@@ -220,7 +220,7 @@
+         "dl"
+     ]
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -363,7 +363,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/angle/xxhash_gn/moz.build
++++ b/third_party/angle/xxhash_gn/moz.build
+@@ -73,7 +73,7 @@
+     DEFINES["__STDC_CONSTANT_MACROS"] = True
+     DEFINES["__STDC_FORMAT_MACROS"] = True
+ 
+-if CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["EGL_NO_X11"] = True
+     DEFINES["USE_GLIB"] = "1"
+@@ -140,7 +140,7 @@
+ 
+     DEFINES["_DEBUG"] = True
+ 
+-if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] == "OpenBSD":
++if CONFIG["MOZ_DEBUG"] == "1" and CONFIG["OS_TARGET"] in ("GNU", "OpenBSD"):
+ 
+     DEFINES["_DEBUG"] = True
+ 
+--- a/third_party/drm/drm/include/libdrm/drm.h
++++ b/third_party/drm/drm/include/libdrm/drm.h
+@@ -44,7 +44,15 @@
+ #else /* One of the BSDs */
+ 
+ #include <stdint.h>
++#ifdef __GNU__
++#include <sys/ioctl.h>
++/* The Hurd encodes the argument's type rather than its size, which fails to
++   compile for structures.  It has no DRM drivers, so any value will do. */
++#undef _IOC_ENCODE_TYPE
++#define _IOC_ENCODE_TYPE(type) (sizeof (type))
++#else
+ #include <sys/ioccom.h>
++#endif
+ #include <sys/types.h>
+ typedef int8_t   __s8;
+ typedef uint8_t  __u8;
+--- a/third_party/drm/drm/xf86drm.h
++++ b/third_party/drm/drm/xf86drm.h
+@@ -38,7 +38,11 @@
+ 
+ #else /* One of the *BSDs */
+ 
++#ifdef __GNU__
++#include <sys/ioctl.h>
++#else
+ #include <sys/ioccom.h>
++#endif
+ #define DRM_IOCTL_NR(n)         ((n) & 0xff)
+ #define DRM_IOC_VOID            IOC_VOID
+ #define DRM_IOC_READ            IOC_OUT
 --- a/third_party/rust/mtu/src/lib.rs
 +++ b/third_party/rust/mtu/src/lib.rs
 @@ -111,6 +111,7 @@
@@ -232,6 +520,28 @@
      target_os = "ios",
      target_os = "tvos",
      target_os = "visionos",
+--- a/third_party/sqlite3/ext/moz.build
++++ b/third_party/sqlite3/ext/moz.build
+@@ -30,7 +30,7 @@
+ # In this release we're not using DISKANN so remove to save space
+ DEFINES["SQLITE_VEC_ENABLE_DISKANN"] = 0
+ 
+-if CONFIG["OS_TARGET"] == "Linux" or CONFIG["OS_TARGET"] == "Android":
++if CONFIG["OS_TARGET"] in ("Linux", "Android", "GNU"):
+     OS_LIBS += [
+         "m",
+     ]
+--- a/third_party/sqlite3/src/moz.build
++++ b/third_party/sqlite3/src/moz.build
+@@ -108,7 +108,7 @@
+ 
+ # Enabling sqlite math functions
+ DEFINES['SQLITE_ENABLE_MATH_FUNCTIONS'] = True
+-if CONFIG["OS_TARGET"] == "Linux" or CONFIG["OS_TARGET"] == "Android":
++if CONFIG["OS_TARGET"] in ("Linux", "Android", "GNU"):
+     OS_LIBS += [
+         "m"
+     ]
 --- a/toolkit/components/kvstore/src/fs.rs
 +++ b/toolkit/components/kvstore/src/fs.rs
 @@ -50,7 +50,12 @@
@@ -277,20 +587,44 @@
  
  set_config("MOZ_ENABLE_VULKAN_VIDEO", True, when=toolkit_gtk)
  set_define("MOZ_ENABLE_VULKAN_VIDEO", True, when=toolkit_gtk)
+--- a/widget/gtk/DMABufSurface.cpp
++++ b/widget/gtk/DMABufSurface.cpp
+@@ -31,6 +31,12 @@
+ #  include <sys/ioccom.h>
+ #endif
+ #include <sys/ioctl.h>
++#ifdef __GNU__
++/* The Hurd encodes the argument's type rather than its size, which fails to
++   compile for structures.  It has no DRM drivers, so any value will do. */
++#undef _IOC_ENCODE_TYPE
++#define _IOC_ENCODE_TYPE(type) (sizeof (type))
++#endif
+ #ifdef MOZ_LOGGING
+ #  include "gfxUtils.h"
+ #endif
 --- a/xpcom/build/BinaryPath.h
 +++ b/xpcom/build/BinaryPath.h
-@@ -6,6 +6,10 @@
+@@ -6,6 +6,19 @@
  #define mozilla_BinaryPath_h
  
  #include "nsXPCOMPrivate.h"  // for MAXPATHLEN
 +#ifdef __GNU__
++#  include <errno.h>
++#  include <stdlib.h>
++#  include <unistd.h>
++// These have no C++ guards, and are not among the headers the build system
++// wraps to give their functions default visibility.
++#  pragma GCC visibility push(default)
++extern "C" {
 +#  include <hurd.h>
 +#  include <hurd/process.h>
++}
++#  pragma GCC visibility pop
 +#endif
  #ifdef XP_WIN
  #  include <windows.h>
  #elif defined(XP_DARWIN)
-@@ -273,6 +277,18 @@
+@@ -273,6 +286,18 @@
      return NS_ERROR_FAILURE;
    }
  
