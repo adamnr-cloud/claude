@@ -139,7 +139,7 @@
       #:modules '((guix build utils))
       #:builder
       #~(begin
-          (use-modules (guix build utils) (srfi srfi-1))
+          (use-modules (guix build utils) (ice-9 ftw) (srfi srfi-1))
           (define sysroot (string-append #$output "/sysroot"))
           (define gcc #$cross-gcc/hurd)
           (define gcc:lib #$cross-gcc/hurd:lib)
@@ -147,14 +147,18 @@
 
           (define (link-tree from to)
             ;; Link the files of FROM into TO, keeping those already there.
+            ;; Not with 'find-files': it visits a directory that has two names,
+            ;; such as mach/machine and mach/x86_64, under only one of them,
+            ;; and which one depends on the file system.
+            (mkdir-p to)
             (for-each
-             (lambda (file)
-               (let ((new (string-append
-                           to (string-drop file (string-length from)))))
-                 (unless (file-exists? new)
-                   (mkdir-p (dirname new))
-                   (symlink file new))))
-             (find-files from #:stat stat)))
+             (lambda (name)
+               (let ((file (string-append from "/" name))
+                     (new (string-append to "/" name)))
+                 (cond ((directory-exists? file) (link-tree file new))
+                       ((not (file-exists? new)) (symlink file new)))))
+             (scandir from (lambda (name)
+                             (not (member name '("." "..")))))))
 
           ;; The C library, with the Hurd and Mach headers it uses.
           (for-each
@@ -164,9 +168,6 @@
                           (string-append sysroot "/usr/include"))))
            (list libc #$@(map cadr
                               (package-propagated-inputs cross-libc/hurd))))
-          ;; 'find-files' skips this link to a directory it has already seen.
-          (symlink "x86_64"
-                   (string-append sysroot "/usr/include/mach/machine"))
           (link-tree (string-append libc "/lib")
                      (string-append sysroot "/usr/lib"))
           (mkdir-p (string-append sysroot "/gnu"))
