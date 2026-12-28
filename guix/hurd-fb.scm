@@ -12,6 +12,7 @@
   #:use-module (guix gexp)
   #:use-module (guix git-download)
   #:use-module (guix utils)
+  #:use-module (gnu packages)
   #:use-module (gnu packages hurd)
   #:use-module (gnu services)
   #:use-module (gnu services hurd)
@@ -114,33 +115,100 @@
                 (lambda _
                   (setenv "NOGCCERROR" "yes"))))))))))
 
+;; Guix's "fsck --all" skips the root file system: fstab entries come without
+;; the fs_passno field, and name the device in a way e2fsck cannot open.
+;; ext2fs leaves replaying its journal to e2fsck, and stays read-only until
+;; that is done, so check the root explicitly.
+(define %check-root-commands
+  "\
+root=
+for i in \"$@\"; do
+    case $i in
+        (root=part:*:device:*)
+            root=${i#root=part:}
+            root=/dev/${root##*:}s${root%%:*}
+            ;;
+        (root=device:*)
+            root=/dev/${i#root=device:}
+            ;;
+    esac
+done
+
+if test -n \"$root\"; then
+    echo \"Checking the root file system, $root...\"
+    e2fsck -p \"$root\"
+    status=$?
+    # Make ext2fs notice what e2fsck changed.
+    fsysopts / --update --readonly
+    if test $status -ge 4; then
+        echo
+        echo \"The root file system has errors that need a manual repair.\"
+        echo \"Nothing was started.  From another system, run e2fsck -f on\"
+        echo \"this partition, then boot again.\"
+    fi
+    (exit $status)
+else
+    echo \"Unknown root device, not checking it\"
+fi
+")
+
 (define hurd/fb
-  (package
-    (inherit hurd)
-    ;; rumpdisk is linked statically against the rump kernel libraries.
-    (inputs (modify-inputs (package-inputs hurd)
-              (replace "rumpkernel" rumpkernel/debian-9)))
-    (source
-     (origin
-       (inherit (package-source hurd))
-       (patches
-        (append
-         (origin-patches (package-source hurd))
-         (list
-          (local-file
-           "../patches/hurd/0001-console-client-Fix-the-framebuffer-driver-on-real-ha.patch")
-          (local-file
-           "../patches/hurd/0002-console-Report-width-with-the-width-not-the-number-o.patch")
-          (local-file
-           "../patches/hurd/0003-console-client-Say-why-the-framebuffer-driver-failed.patch")
-          (local-file
-           "../patches/hurd/0004-console-client-Draw-the-GNU-head-and-wide-characters.patch")
-          (local-file
-           "../patches/hurd/0005-console-Give-wide-characters-two-cells-without-the-C.patch")
-          (local-file
-           "../patches/hurd/0006-rumpnet-Don-t-lose-packets-that-arrive-together.patch")
-          (local-file
-           "../patches/hurd/0007-rumpnet-Don-t-let-a-stuck-interrupt-line-stop-the-sy.patch"))))))))
+  ;; Upstream Hurd of 23 December 2026, for ext2fs's journal: Guix's version
+  ;; is from October 2025.  hurd-headers, which glibc is built with, stay at
+  ;; Guix's version; the interfaces haven't changed.
+  (let ((commit "92b00125d58570fed04829ea68275f126a845775")
+        (revision "0"))
+    (package
+      (inherit hurd)
+      (version (git-version "0.9.git20261223" revision commit))
+      ;; rumpdisk is linked statically against the rump kernel libraries.
+      (inputs (modify-inputs (package-inputs hurd)
+                (replace "rumpkernel" rumpkernel/debian-9)))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://git.savannah.gnu.org/git/hurd/hurd.git")
+               (commit commit)))
+         (sha256
+          (base32 "0bhyaaymkq2r2vv88m2crj3mc64d0s24x0rfyvn794f6fb2ds3zl"))
+         (file-name (git-file-name "hurd" version))
+         (patches
+          (append
+           ;; Guix's other two patches: one is upstream now, the other is
+           ;; part of 0008.
+           (search-patches "hurd-refcounts-assert.patch")
+           (list
+            (local-file
+             "../patches/hurd/0001-console-client-Fix-the-framebuffer-driver-on-real-ha.patch")
+            (local-file
+             "../patches/hurd/0002-console-Report-width-with-the-width-not-the-number-o.patch")
+            (local-file
+             "../patches/hurd/0003-console-client-Say-why-the-framebuffer-driver-failed.patch")
+            (local-file
+             "../patches/hurd/0004-console-client-Draw-the-GNU-head-and-wide-characters.patch")
+            (local-file
+             "../patches/hurd/0005-console-Give-wide-characters-two-cells-without-the-C.patch")
+            (local-file
+             "../patches/hurd/0006-rumpnet-Don-t-lose-packets-that-arrive-together.patch")
+            (local-file
+             "../patches/hurd/0007-rumpnet-Don-t-let-a-stuck-interrupt-line-stop-the-sy.patch")
+            (local-file
+             "../patches/hurd/0008-Build-with-the-older-rumpkernel.patch")
+            (local-file
+             "../patches/hurd/0009-libdiskfs-Don-t-hold-a-journal-handle-while-waiting-.patch"))))))
+      (arguments
+       (substitute-keyword-arguments (package-arguments hurd)
+         ((#:phases phases)
+          `(modify-phases ,phases
+             (add-after 'create-runsystem 'check-root
+               (lambda _
+                 (substitute* "daemons/runsystem.sh"
+                   (("^if test -f /etc/fstab; then")
+                    (string-append ,%check-root-commands
+                                   "\nstatus=$?\n\nif false; then"))
+                   (("^    echo .No /etc/fstab found.*")
+                    "    (exit $status)\n")))))))))))
 
 (define mach-console-getty-service-type
   ;; Guix's own gettys all wait for the Hurd console client, so when that

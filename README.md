@@ -67,8 +67,8 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    Tested in QEMU by switching the state from gdb, and used on an X230 with
    the client running. `patches/gnumach` doesn't have this fix.
 
-`patches/hurd` (against `6290b4cf`, Guix's pin; also applies to master as of
-21 December 2026):
+`patches/hurd` (against upstream `92b00125`, 23 December 2026; Guix's own
+version is from October 2025 and has no journal):
 
 1. **console-client: Fix the framebuffer driver on real hardware.** Adds
    pitch, RGB field positions, 16/24/32 bpp, the correct offset, bounds
@@ -95,6 +95,46 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    without a driver holds the network card's shared interrupt line, the system
    hung as soon as rumpnet found the card. Now the line is checked at intervals
    and `irqhelp: irq N never goes quiet` is logged. No fix found upstream.
+
+8. **Build with the older rumpkernel.** Leaves out the NVMe, Realtek and
+   Atheros drivers, which Guix's rumpkernel lacks.
+9. **libdiskfs: Don't hold a journal handle while waiting for a translator.**
+   Upstream bug: with the root file system journaled, looking up a node such as
+   `/dev/tty1` could hang the whole system for good. No fix or report found
+   upstream.
+
+## Journal for the root file system
+
+The Hurd's ext2fs can use an ext3 journal since May 2026. Without one, cutting
+the power can leave names in `/etc` pointing at the wrong files, so that
+`passwd` holds `group`, and the next boot stops.
+
+Create the journal from Linux, once, with the partition unmounted, after
+installing a system built from this version (older ones ignore the journal):
+
+    sudo e2fsck -f -p /dev/sda4
+    sudo tune2fs -j /dev/sda4
+
+The boot messages then include `ext2fs: journaling enabled`. To go back:
+`sudo tune2fs -O ^has_journal /dev/sda4`, then `e2fsck -f`.
+
+Guix never checks the Hurd's root file system at boot, as its `fstab` lacks the
+field that asks for it. `hurd/fb` runs `e2fsck -p` on the root itself, which
+also replays the journal. After a crash it repairs the disk and restarts the
+machine once; if a manual repair is needed it says so and stops.
+
+Only a Hurd with journal support writes to the journal. An older system booted
+from the same disk ignores it, and a crash there does the old damage: that
+happened in one of two test cuts.
+
+The journal protects the file system's structure, not the contents of files
+that were being written: those can come back as zeros unless they were synced.
+
+Tested in QEMU by copying the disk at random moments while `/etc/passwd`,
+`group` and `shadow` were being replaced: with the journal 34 of 34 copies were
+repaired automatically with the three files intact, without it 0 of 5 were
+repaired, and 4 had the files mixed up. QEMU keeps writes in order, which a real
+SSD losing power may not.
 
 ## Using it on Guix
 
@@ -337,4 +377,4 @@ Not verified:
 
 The patches are written to be sent to `bug-hurd@gnu.org` as they are
 (`git send-email patches/gnumach/*.patch`, and likewise for the hurd series).
-gnumach 0001 and hurd 0001 and 0006 fix real bugs whether or not the rest goes in.
+gnumach 0001 and hurd 0001, 0006 and 0009 fix real bugs whether or not the rest goes in.
