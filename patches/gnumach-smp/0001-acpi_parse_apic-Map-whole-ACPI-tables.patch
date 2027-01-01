@@ -1,0 +1,81 @@
+From: Claude Code <claude@freesoft.org>
+Subject: [PATCH gnumach] acpi_parse_apic: Map whole ACPI tables
+
+Only the header of each table was mapped.  When the HPET address is on the
+next page, reading it faults, before the console works, so the machine just
+reboots.  Seen with QEMU 4.2 -machine q35 -m 1536 -smp 8.
+
+Get the length from the header, and map the whole table.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/i386/i386at/acpi_parse_apic.c b/i386/i386at/acpi_parse_apic.c
+index d89b8ed4..bb5bed4c 100644
+--- a/i386/i386at/acpi_parse_apic.c
++++ b/i386/i386at/acpi_parse_apic.c
+@@ -280,6 +280,27 @@ kmem_map_aligned_table(
+ 	mode);
+ }
+ 
++/*
++ * acpi_map_table: map a whole ACPI table.
++ *
++ * Its length is only known from its header, so map that first.  The rest of
++ * the table may be on other pages.
++ *
++ * Returns a reference to the table if success, NULL if error.
++ */
++static void*
++acpi_map_table(phys_addr_t phys_address)
++{
++    struct acpi_dhdr *header;
++
++    header = kmem_map_aligned_table(phys_address, sizeof(struct acpi_dhdr),
++                                    VM_PROT_READ);
++    if (header == NULL || header->length <= sizeof(struct acpi_dhdr))
++        return header;
++
++    return kmem_map_aligned_table(phys_address, header->length, VM_PROT_READ);
++}
++
+ /*
+  * acpi_get_rsdt: Get RSDT table reference from RSDP entries.
+  *
+@@ -294,7 +315,7 @@ acpi_get_rsdt(phys_addr_t rsdp_phys, int* acpi_rsdt_n)
+     struct acpi_rsdt *rsdt = NULL;
+     int signature_check;
+ 
+-    rsdt = (struct acpi_rsdt*) kmem_map_aligned_table(rsdp_phys, sizeof(struct acpi_rsdt), VM_PROT_READ);
++    rsdt = (struct acpi_rsdt*) acpi_map_table(rsdp_phys);
+ 
+     /* Check if the RSDT mapping is fine. */
+     if (rsdt == NULL)
+@@ -328,7 +349,7 @@ acpi_get_xsdt(phys_addr_t rsdp_phys, int* acpi_xsdt_n)
+     struct acpi_xsdt *xsdt = NULL;
+     int signature_check;
+ 
+-    xsdt = (struct acpi_xsdt*) kmem_map_aligned_table(rsdp_phys, sizeof(struct acpi_xsdt), VM_PROT_READ);
++    xsdt = (struct acpi_xsdt*) acpi_map_table(rsdp_phys);
+ 
+     /* Check if the RSDT mapping is fine. */
+     if (xsdt == NULL)
+@@ -367,8 +388,7 @@ acpi_get_apic(struct acpi_rsdt *rsdt, int acpi_rsdt_n)
+ 
+     /* Search APIC entries in rsdt table. */
+     for (int i = 0; i < acpi_rsdt_n; i++) {
+-        descr_header = (struct acpi_dhdr*) kmem_map_aligned_table(rsdt->entry[i], sizeof(struct acpi_dhdr),
+-                                                                  VM_PROT_READ);
++        descr_header = (struct acpi_dhdr*) acpi_map_table(rsdt->entry[i]);
+ 
+         /* Check if the entry is a MADT */
+         check_signature = acpi_check_signature(descr_header->signature, ACPI_APIC_SIG, 4*sizeof(uint8_t));
+@@ -407,8 +427,7 @@ acpi_get_apic2(struct acpi_xsdt *xsdt, int acpi_xsdt_n)
+ 
+     /* Search APIC entries in rsdt table. */
+     for (int i = 0; i < acpi_xsdt_n; i++) {
+-        descr_header = (struct acpi_dhdr*) kmem_map_aligned_table(xsdt->entry[i], sizeof(struct acpi_dhdr),
+-                                                                  VM_PROT_READ);
++        descr_header = (struct acpi_dhdr*) acpi_map_table(xsdt->entry[i]);
+ 
+         /* Check if the entry is an APIC. */
+         check_signature = acpi_check_signature(descr_header->signature, ACPI_APIC_SIG, 4*sizeof(uint8_t));

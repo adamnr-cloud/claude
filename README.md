@@ -18,7 +18,7 @@ one, which is why QEMU works.
 |---|---|---|
 | gnumach multiboot header | x86_64 `boothdr.S` sets flags `0x3` and never requests video information. Upstream `7ea3a05d` only changed the i386 header. | gnumach 0003 |
 | GRUB (coreboot platform, `GRUB_MACHINE_HAS_VGA_TEXT=1`) | With no video request, or with an EGA-text preference, GRUB runs `set_video_mode("text")` and reports an EGA text buffer at `0xb8000`. A `set gfxpayload=keep` placed before `multiboot` is overwritten by that preference (`grub-core/loader/multiboot.c`). | gnumach 0003 (`--enable-linear-fb`) |
-| gnumach kernel console (`kd.c`) | Writes only to `0xb8000`, so every kernel message is lost. This is also why upstream kept the EGA-text preference. | gnumach 0002 |
+| gnumach kernel console (`kd.c`) | Writes only to `0xb8000`, so every kernel message is lost. This is also why upstream kept the EGA-text preference. | upstream `b4fbcd6c` |
 | multiboot struct | gnumach reads the RGB field layout at offset 110. GRUB writes it at 112, because its `multiboot_info` aligns the union. | gnumach 0001, hurd 0001 |
 | console-client `fb` driver | Ignores the pitch (5504 bytes vs 1366×4 = 5464 on this panel, which shears every line), writes pixels as R,G,B bytes (swaps red and blue on XRGB8888), and has the same struct offset bug. | hurd 0001 |
 
@@ -28,36 +28,21 @@ nobody displays. With these patches you'll see what actually happens.
 
 ## Patches
 
-`patches/gnumach` (against `v1.8+git20260224`, the version Guix packages; use
-`patches/gnumach-upstream` for current upstream):
+`patches/gnumach-upstream` (against master at `3f859930`, 30 December 2026).
+Upstream gnumach has its own framebuffer console on x86_64 since `b4fbcd6c`
+(8 December 2026). It replaces the one this repository used to carry for the
+version Guix packages, in `patches/gnumach`. What is still needed:
 
 1. **multiboot: Fix offset of the framebuffer colour information.** Adds the
    two bytes of padding GRUB leaves before the colour-info union.
-2. **kd: Draw the console on a linear framebuffer when there is no text
-   mode.** New `i386/i386at/kd_fb.c`. When the multiboot info describes an RGB
-   framebuffer, `kd` works on an in-memory 80x25 EGA page, and changed cells
-   are painted onto the framebuffer with an 8x16 CP437 font rendered from GNU
-   Unifont. Nothing changes when GRUB reports text mode. Prints
-   `kd: framebuffer at …` when active.
-3. **multiboot: Request video information on x86_64, optionally prefer a
-   framebuffer.** Adds the video fields to the x86_64 header. New configure
-   switch `--enable-linear-fb` asks GRUB for a linear framebuffer; EGA text
-   stays the default. With `--enable-linear-fb`, GRUB still falls back to text
-   when no framebuffer exists (e.g. a `txtmode` ROM).
-
-`patches/gnumach-upstream` (against master at `298e1a89`, 21 December 2026).
-Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
-8 December 2026), which replaces patch 2 above. What is still needed:
-
-1. **multiboot: Fix offset of the framebuffer colour information.** Same patch
-   as above.
 2. **multiboot2: Pass on the RGB field layout of the framebuffer.** gnumach
    drops the pixel format when GRUB loads it with `multiboot2`, so the console
    client cannot tell which bits are red, green and blue.
 3. **x86_64: Request video information through multiboot1 too.** Without it,
    upstream's console only works when GRUB uses `multiboot2`, and the
-   `grub.cfg` Guix generates only uses `multiboot`. Same `--enable-linear-fb`
-   switch as above, for x86_64 only.
+   `grub.cfg` Guix generates only uses `multiboot`. The configure switch
+   `--enable-linear-fb` asks GRUB for a linear framebuffer; EGA text stays the
+   default.
 4. **kd: Leave the framebuffer to the user-land console while it runs.** The
    kernel console and the Hurd console client draw on the same framebuffer,
    each over the other's text. The kernel now stops drawing while the client
@@ -65,10 +50,23 @@ Upstream gnumach now has its own framebuffer console on x86_64 (`b4fbcd6c`,
    debugger starts and on halt. If the client is killed without closing the
    keyboard, the kernel console stays hidden until one of the last two.
    Tested in QEMU by switching the state from gdb, and used on an X230 with
-   the client running. `patches/gnumach` doesn't have this fix.
+   the client running.
 5. **pmap: Map the framebuffer for user space with Write Combining.** Programs
    that draw on the screen through `/dev/mem`, X and the console client, had to
    write each pixel uncached; upstream only sped up the kernel's own console.
+
+`patches/gnumach-smp` (on top of the ones above), only used by `gnumach/smp`,
+see "Several CPUs". Both are from bug-hurd, 30 December 2026, sent by "Claude
+Code" for Brent Baccala, and not merged yet; drop each one once it is:
+
+1. **acpi_parse_apic: Map whole ACPI tables.** The kernel hangs or resets early
+   in the boot if an ACPI table crosses a page boundary. Lines that were
+   wrapped in the mail are joined again.
+2. **smp: Keep the BSP's lapic enabled when starting other cpus.** For virtual
+   machines: under KVM, the clock could stop while the other CPUs start.
+
+A third patch from that series, `pit: Use mode 0 for delays`, is in upstream
+master as `3f859930`.
 
 `patches/hurd` (against upstream `92b00125`, 23 December 2026; Guix's own
 version is from October 2025 and has no journal):
@@ -152,18 +150,10 @@ In the **Hurd** system configuration:
     ))
 ```
 
-`operating-system-with-fb-console` swaps in `gnumach/fb` (patched, configured
-with `--enable-linear-fb`) and `hurd/fb`. It also points the console, getty
+`operating-system-with-fb-console` swaps in `gnumach/fb-upstream` (upstream
+gnumach, patched, configured with `--enable-linear-fb`) and `hurd/fb`. It also points the console, getty
 and login services at `hurd/fb`, because the console client binary comes from
 the console service's own `hurd` field, not the OS `hurd` field.
-
-To boot upstream gnumach instead of the version Guix packages:
-
-```scheme
-(operating-system-with-fb-console
-  (operating-system ...)
-  #:gnumach gnumach/fb-upstream)
-```
 
 `gnumach/fb-upstream` works with both `multiboot` and `multiboot2` menu
 entries, so existing Guix ones need no change. It leaves out Guix's own two
@@ -185,6 +175,46 @@ guix system -L ~/src/hurd-libreboot/guix build --target=x86_64-gnu hurd.scm
 ```
 
 gnumach and hurd get built locally; nothing else changes.
+
+### Several CPUs
+
+Guix builds gnumach for one CPU, whatever the machine has: several need
+`--enable-ncpus`, and `maxcpus=` is not a gnumach option. `gnumach/smp` is
+`gnumach/fb-upstream` with `--enable-ncpus=8` and `patches/gnumach-smp`;
+`examples/hurd-config-librewolf-smp.scm` uses it with the desktop and
+LibreWolf.
+
+**It is experimental.** With four emulated CPUs, a complete Debian GNU/Hurd
+stalled shortly before or at its login prompt in 8 of 18 boots, with all CPUs
+idle: 4 of 6 with plain upstream master, and 4 of 12 with the patches here.
+Without SMP, the same upstream sources booted 8 times out of 8. So upstream
+SMP has a bug that none of these patches fix. Keep the other kernel in the
+GRUB menu, and keep backups: a stalled system can't shut down cleanly.
+
+Programs don't use the other CPUs by themselves. gnumach keeps them in a
+separate processor set, and everything runs on the first CPU unless it is
+started, as root or through a setuid `smp`, with
+
+```sh
+smp /path/to/program
+```
+
+Its child processes stay on the other CPUs too. In QEMU, three jobs started
+that way ran on CPUs 1 to 3 at the same time, but took as long in total as on
+CPU 0, so measure before expecting a gain.
+
+To try it without replacing the working kernel, build it and copy it to where
+the "fb test kernel" entry of `examples/sys-config.scm` looks for it:
+
+```sh
+guix build -L ~/hurd-fb/guix --target=x86_64-pc-gnu -e '(@ (hurd-fb) gnumach/smp)'
+sudo cp /gnu/store/...-gnumach-.../boot/gnumach.gz /hurd/boot/gnumach-fb
+```
+
+Then reconfigure the Linux system, and choose that entry in the GRUB menu.
+
+Don't add `--enable-ncpus` to the gnumach Guix packages (February 2026): before
+`838240bb` (November 2026), starting the other CPUs overwrote kernel memory.
 
 **The dual-boot entry in the Linux system's GRUB menu must point at the new
 kernel.** If that `menu-entry` hard-codes `/gnu/store/…-gnumach…` paths, it
@@ -284,8 +314,7 @@ It also runs on a ThinkPad X230 with Libreboot. Scrolling was slow there, so
 since then the driver only writes pixels that changed (a sixth of the data for
 scrolling text) and `gnumach-upstream` 0005 makes each write faster. The effect
 on the ThinkPad hasn't been measured. Because unchanged pixels are left alone, a
-kernel message drawn over the desktop, which `patches/gnumach` still allows,
-stays until something changes there.
+kernel message drawn over the desktop stays until something changes there.
 
 Known limits:
 
@@ -378,8 +407,19 @@ Verified here:
 - The Guix module loads against Guix `a1e5f12` (22 December 2026), and
   `examples/hurd-config-fb.scm` evaluates with either kernel.
 
+- `gnumach/smp`, compiled outside Guix, with QEMU's software emulation and the
+  X230's topology (2 cores, 4 threads): all CPUs start. With an ACPI table
+  placed across a page boundary, the kernel hung in 5 boots out of 5 without
+  patch 1 and in none out of 5 with it. gnumach's own tests pass with 4 CPUs.
+- The Guix module and `gnumach/smp` evaluate with Guix `37cd67e` (29 December
+  2026).
+
 Not verified:
 
+- **The KVM clock fix** (`gnumach-smp` 0002). The hang needs KVM, which wasn't
+  available. Interrupts do stay disabled while the CPUs start, which the patch
+  relies on.
+- **SMP on the X230**, or with Guix's userland.
 - **Real hardware.** Nothing here has run on the ThinkPad.
 - **A full Hurd boot to login with the patched console client.** No Hurd
   userland was reachable from the build environment, so the patched driver

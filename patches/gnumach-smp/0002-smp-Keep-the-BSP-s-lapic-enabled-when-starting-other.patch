@@ -1,0 +1,53 @@
+From: Claude Code <claude@freesoft.org>
+Subject: [PATCH gnumach] smp: Keep the BSP's lapic enabled when
+starting other cpus
+
+While start_other_cpus() had the BSP's lapic disabled, the lapic did not
+accept the PIT ticks sent by the ioapic, so they never got an EOI.  By
+default, KVM waits for the EOI before it injects the next tick, so the
+clock of cpu0 stopped, and the boot hung on the first timeout.
+
+We are at splhigh() there, so disabling the lapic is not needed: a tick
+waits in the IRR until interrupts are enabled again.
+
+With a tick forced into that window, on an AMD host, the clock stopped in
+10 boots out of 10 without this, and in none out of 10 with it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/i386/i386/mp_desc.c b/i386/i386/mp_desc.c
+index 303a7bd4..1aa7741e 100644
+--- a/i386/i386/mp_desc.c
++++ b/i386/i386/mp_desc.c
+@@ -311,16 +311,13 @@ start_other_cpus(void)
+ 
+ 	splhigh();
+ 
+-	/* Disable IOAPIC interrupts (IPIs not affected).
+-	 * Clearing this flag is similar to masking all
+-	 * IOAPIC interrupts individually.
+-	 *
+-	 * This is done to prevent IOAPIC interrupts from
+-	 * interfering with SMP startup. splhigh() may be enough for BSP,
+-	 * but I'm not sure.  We cannot control the lapic
+-	 * on APs because we don't have execution on them yet.
++	/*
++	 * Keep our lapic enabled: a clock tick arriving now then waits in its IRR
++	 * until we enable interrupts again.  With the lapic disabled the tick would
++	 * be dropped, and never be acknowledged.  KVM by default does not inject any
++	 * further PIT interrupt until the previous one is acknowledged, which would
++	 * stop the clock for good.
+ 	 */
+-	lapic_disable();
+ 
+ 	/* This is set once for all APs to use */
+ 	pmap_make_temporary_mapping();
+@@ -347,8 +344,5 @@ start_other_cpus(void)
+ 	for (cpu = 1; cpu < ncpus; cpu++) {
+ 		interrupt_processor(cpu);
+ 	}
+-
+-	/* Re-enable IOAPIC interrupts as per setup */
+-	lapic_enable();
+ }
+ #endif	/* NCPUS > 1 */
