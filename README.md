@@ -176,6 +176,16 @@ guix system -L ~/src/hurd-libreboot/guix build --target=x86_64-gnu hurd.scm
 
 gnumach and hurd get built locally; nothing else changes.
 
+To use another build of the Hurd package, wrap the finished configuration in
+`operating-system-with-hurd`, from `guix/hurd-variant.scm`. It changes the
+servers, the system profile and every service here together, so that the system
+doesn't end up with two copies of the Hurd:
+
+```scheme
+(use-modules (hurd-variant))
+(operating-system-with-hurd my-finished-os my-hurd-package)
+```
+
 ### Several CPUs
 
 Guix builds gnumach for one CPU, whatever the machine has: several need
@@ -411,8 +421,8 @@ Verified here:
   X230's topology (2 cores, 4 threads): all CPUs start. With an ACPI table
   placed across a page boundary, the kernel hung in 5 boots out of 5 without
   patch 1 and in none out of 5 with it. gnumach's own tests pass with 4 CPUs.
-- The Guix module and `gnumach/smp` evaluate with Guix `37cd67e` (29 December
-  2026).
+- With Guix `37cd67e` (29 December 2026), `gnumach/fb-upstream`, `gnumach/smp`
+  and `hurd/fb` build for x86_64, and both kernels boot in QEMU.
 
 Not verified:
 
@@ -427,7 +437,8 @@ Not verified:
 - **GRUB's coreboot platform.** QEMU can't run coreboot here. The coreboot
   path (`cbfb` driver, `auto;text` mode string) was checked by reading GRUB
   2.12 sources; `bochs-display` stands in for the missing text buffer.
-- **Building with Guix.** The packages were evaluated, not built.
+- **Building a whole system with Guix.** The configurations were evaluated. Only
+  the kernels and the Hurd were built.
 - **Speed.** The kernel console maps the framebuffer uncached. A full-screen
   scroll repaints about 2000 cells, which may be visibly slow on real hardware
   during boot. It only affects kernel messages, not the console client.

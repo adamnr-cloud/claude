@@ -247,7 +247,9 @@ console client doesn't work.")))
 (define (hurd-console-size-activation size)
   (match size
     ((columns rows)
-     #~(system* #$(file-append hurd/fb "/bin/settrans")
+     (hurd-console-size-activation (list columns rows hurd/fb)))
+    ((columns rows hurd)
+     #~(system* #$(file-append hurd "/bin/settrans")
                 "--passive" "--goaway" "--force"
                 "/dev/vcs" "/hurd/console"
                 #$(string-append "--width=" (number->string columns))
@@ -264,7 +266,7 @@ console client doesn't work.")))
                              hurd-console-size-activation)))
    (default-value '(170 48))            ;1366x768 with the 8x16 font
    (description "Set the size of the Hurd's virtual consoles, given as a list
-of columns and rows.")))
+of columns, rows and optionally the Hurd package to use.")))
 
 (define (hurd-fb-services services)
   "Return SERVICES with the Hurd console, getty and login services using
